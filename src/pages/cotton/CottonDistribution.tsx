@@ -129,10 +129,12 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
       .map((name, index) => ({ name: String(name).trim(), index }))
       .filter(({ name, index }) => index >= 2 && name && filtered.some((row) => cleanNumericValue(row[index]) !== null));
     const byLot = new Map<string, Map<number, number[]>>();
+    const baleCounts = new Map<string, number>();
 
     filtered.forEach((row) => {
       const lot = String(row[1] ?? "").trim();
       if (!lot) return;
+      baleCounts.set(lot, (baleCounts.get(lot) || 0) + 1);
       if (!byLot.has(lot)) byLot.set(lot, new Map());
       const lotParameters = byLot.get(lot)!;
       parameterColumns.forEach(({ index }) => {
@@ -146,6 +148,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
 
     const lots = Array.from(byLot, ([lot, valuesByColumn]) => ({
       lot,
+      totalBales: baleCounts.get(lot) || 0,
       averages: parameterColumns.map(({ index }) => {
         const values = valuesByColumn.get(index) || [];
         return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
@@ -160,7 +163,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
       filtered.map((row) => cleanNumericValue(row[index])).filter((value): value is number => value !== null)
     ));
 
-    return { parameterColumns, lots, overall, overallStatistics };
+    return { parameterColumns, lots, overall, overallStatistics, totalBales: filtered.length };
   }, [header, rows, selectedLots, selectedSuppliers]);
 
   const averageDisplayColumns = averageResults.parameterColumns.flatMap(({ name }, parameterIndex) => {
@@ -490,19 +493,21 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   const downloadExcel = async () => {
     if (activeView === "averages") {
       const averageAOA: any[][] = [
-        ["Lot No", ...averageDisplayColumns.map(({ label }) => label)],
-        ...averageResults.lots.map(({ lot, averages, statistics }) => [
+        ["Lot No", "Total Bales", ...averageDisplayColumns.map(({ label }) => label)],
+        ...averageResults.lots.map(({ lot, totalBales, averages, statistics }) => [
           lot,
+          totalBales,
           ...formatAverageRow(averages, statistics),
         ]),
-        ["Overall Average", ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
-        ...overallStatisticRows.map(({ label, kind }) => [label, ...formatOverallStatisticRow(kind)]),
+        ["Overall Average", averageResults.totalBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
+        ...overallStatisticRows.map(({ label, kind }) => [label, "", ...formatOverallStatisticRow(kind)]),
       ];
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Average Results");
       averageAOA.forEach((row) => ws.addRow(row));
       ws.columns = [
         { width: 22 },
+        { width: 14 },
         ...averageDisplayColumns.map(() => ({ width: 14 })),
       ];
 
@@ -645,14 +650,15 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     let currentPage = 1;
 
     if (activeView === "averages") {
-      const averageHead = [["Lot No", ...averageDisplayColumns.map(({ label }) => label)]];
+      const averageHead = [["Lot No", "Total Bales", ...averageDisplayColumns.map(({ label }) => label)]];
       const averageBody = [
-        ...averageResults.lots.map(({ lot, averages, statistics }) => [
+        ...averageResults.lots.map(({ lot, totalBales, averages, statistics }) => [
           lot,
+          totalBales,
           ...formatAverageRow(averages, statistics),
         ]),
-        ["Overall Average", ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
-        ...overallStatisticRows.map(({ label, kind }) => [label, ...formatOverallStatisticRow(kind)]),
+        ["Overall Average", averageResults.totalBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
+        ...overallStatisticRows.map(({ label, kind }) => [label, "", ...formatOverallStatisticRow(kind)]),
       ];
 
       autoTable(doc, {
@@ -1125,15 +1131,17 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
               <thead>
                 <tr className="bg-gray-100 text-left text-gray-700">
                   <th className="whitespace-nowrap border border-gray-300 px-3 py-2">Lot No</th>
+                  <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-right">Total Bales</th>
                   {averageDisplayColumns.map(({ label, parameterIndex, kind }) => (
                     <th key={`${parameterIndex}-${kind}`} className="border border-gray-300 px-3 py-2 text-right">{label}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {averageResults.lots.map(({ lot, averages, statistics }) => (
+                {averageResults.lots.map(({ lot, totalBales, averages, statistics }) => (
                   <tr key={lot} className="hover:bg-gray-50">
                     <td className="whitespace-nowrap border border-gray-300 px-3 py-2 font-medium">{lot}</td>
+                    <td className="border border-gray-300 px-3 py-2 text-center">{totalBales}</td>
                     {formatAverageRow(averages, statistics).map((value, index) => {
                       const column = averageDisplayColumns[index];
                       const cv = column.kind === "cv" ? statistics[column.parameterIndex]?.cv : null;
@@ -1151,6 +1159,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 ))}
                 <tr className="bg-red-50 font-bold">
                   <td className="whitespace-nowrap border border-gray-300 px-3 py-2">Overall Average</td>
+                  <td className="border border-gray-300 px-3 py-2 text-center">{averageResults.totalBales}</td>
                   {formatAverageRow(averageResults.overall, averageResults.overallStatistics).map((value, index) => {
                     const column = averageDisplayColumns[index];
                     const cv = column.kind === "cv" ? averageResults.overallStatistics[column.parameterIndex]?.cv : null;
@@ -1168,6 +1177,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 {overallStatisticRows.map(({ label, kind }) => (
                   <tr key={label} className="bg-gray-50 font-semibold">
                     <td className="whitespace-nowrap border border-gray-300 px-3 py-2">{label}</td>
+                    <td className="border border-gray-300 px-3 py-2"></td>
                     {formatOverallStatisticRow(kind).map((value, index) => (
                       <td key={index} className="border border-gray-300 px-3 py-2 text-right">
                         {value}
@@ -1177,7 +1187,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 ))}
                 {averageResults.parameterColumns.length === 0 && (
                   <tr>
-                    <td colSpan={averageDisplayColumns.length + 1} className="border border-gray-300 px-3 py-4 text-center text-gray-500">No numeric parameters in the selected data.</td>
+                    <td colSpan={averageDisplayColumns.length + 2} className="border border-gray-300 px-3 py-4 text-center text-gray-500">No numeric parameters in the selected data.</td>
                   </tr>
                 )}
               </tbody>
