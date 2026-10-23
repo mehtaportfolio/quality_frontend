@@ -3,8 +3,6 @@ import * as XLSX from "xlsx";
 import ExcelJS from "exceljs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import html2canvas from "html2canvas";
-import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useRolePermissions, type Role } from "../../hooks/useRolePermissions";
 import { API_BASE_URL } from "../../config";
 
@@ -511,33 +509,11 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
         ...averageDisplayColumns.map(() => ({ width: 14 })),
       ];
 
-      let imageRow = averageAOA.length + 1;
-      for (const chart of metricChartConfigs) {
-        const chartElement = document.getElementById(chart.chartId);
-        if (!chartElement) continue;
-
-        const sourceCanvas = await html2canvas(chartElement, { backgroundColor: "#ffffff", scale: 1 });
-        const maxImageWidth = 700;
-        const imageWidth = Math.min(sourceCanvas.width, maxImageWidth);
-        const imageHeight = sourceCanvas.height * (imageWidth / sourceCanvas.width);
-        const resizedCanvas = document.createElement("canvas");
-        resizedCanvas.width = imageWidth;
-        resizedCanvas.height = imageHeight;
-        const context = resizedCanvas.getContext("2d");
-        if (!context) continue;
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, imageWidth, imageHeight);
-        context.drawImage(sourceCanvas, 0, 0, imageWidth, imageHeight);
-
-        const jpegData = resizedCanvas.toDataURL("image/jpeg", 0.55).split(",")[1];
-        const imageId = wb.addImage({ base64: jpegData, extension: "jpeg" });
-        ws.getCell(imageRow + 1, 1).value = chart.title;
-        ws.getCell(imageRow + 1, 1).font = { bold: true };
-        ws.addImage(imageId, {
-          tl: { col: 0, row: imageRow + 1 },
-          ext: { width: imageWidth, height: imageHeight },
-        });
-        imageRow += Math.ceil(imageHeight / 20) + 3;
+      for (const metric of metricChartConfigs) {
+        const distributionSheet = wb.addWorksheet(metric.sheetName);
+        distributionSheet.addRow([metric.axisLabel, "No. of Bales"]);
+        metric.data.forEach(({ value, count }) => distributionSheet.addRow([value, count]));
+        distributionSheet.columns = [{ width: 24 }, { width: 16 }];
       }
 
       const workbookBuffer = await wb.xlsx.writeBuffer();
@@ -601,17 +577,6 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Bale Summary");
     XLSX.writeFile(wb, "Bale_Summary.xlsx");
-  };
-
-  const downloadChartPng = async (chartId: string, filename: string) => {
-    const chartElement = document.getElementById(chartId);
-    if (!chartElement) return;
-
-    const canvas = await html2canvas(chartElement, { backgroundColor: "#ffffff", scale: 2 });
-    const downloadLink = document.createElement("a");
-    downloadLink.download = filename;
-    downloadLink.href = canvas.toDataURL("image/png");
-    downloadLink.click();
   };
 
   const downloadPDF = async () => {
@@ -679,44 +644,33 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
         },
       });
 
-      const averageCharts = [
-        { id: "cotton-mic-chart", title: "MIC Value Distribution" },
-        { id: "cotton-plus-b-chart", title: "+b Value Distribution" },
-      ];
-      const chartImages: Array<{ title: string; canvas: HTMLCanvasElement }> = [];
-      for (const chart of averageCharts) {
-        const chartElement = document.getElementById(chart.id);
-        if (!chartElement) continue;
-        const canvas = await html2canvas(chartElement, { backgroundColor: "#ffffff", scale: 2 });
-        chartImages.push({ title: chart.title, canvas });
-      }
-
+      currentPage = doc.getNumberOfPages();
       let contentBottomY = (doc as any).lastAutoTable.finalY;
-      if (chartImages.length > 0) {
-        const chartGap = 8;
-        const chartWidth = (pageWidth - 2 * margin - chartGap) / 2;
-        const chartHeights = chartImages.map(({ canvas }) => chartWidth * canvas.height / canvas.width);
-        const chartRowHeight = Math.max(...chartHeights);
-        let titleY = contentBottomY + 11;
-        let imageY = titleY + 2;
-
-        if (imageY + chartRowHeight > pageHeight - 12) {
+      for (const metric of metricChartConfigs) {
+        const tableStartY = contentBottomY + 10;
+        if (tableStartY + 20 > pageHeight - 12) {
           doc.addPage();
           currentPage++;
           drawHeaderFooter(doc, currentPage);
-          titleY = 25;
-          imageY = titleY + 2;
         }
 
-        chartImages.forEach(({ title, canvas }, index) => {
-          const x = margin + index * (chartWidth + chartGap);
-          const chartHeight = chartHeights[index];
-          doc.setFontSize(9);
-          doc.setFont("helvetica", "bold");
-          doc.text(title, x, titleY);
-          doc.addImage(canvas.toDataURL("image/png"), "PNG", x, imageY, chartWidth, chartHeight);
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "bold");
+        const titleY = tableStartY + 4 > pageHeight - 12 ? 25 : tableStartY;
+        doc.text(metric.title, margin, titleY);
+        autoTable(doc, {
+          head: [[metric.axisLabel, "No. of Bales"]],
+          body: metric.data.map(({ value, count }) => [value, count]),
+          startY: titleY + 3,
+          margin: { left: margin, right: margin },
+          tableWidth: 100,
+          styles: { fontSize: 8, cellPadding: 2, textColor: [0, 0, 0] },
+          headStyles: { fillColor: [185, 28, 28], textColor: [255, 255, 255] },
+          theme: "grid",
+          didDrawPage: () => drawHeaderFooter(doc, doc.getNumberOfPages()),
         });
-        contentBottomY = imageY + chartRowHeight;
+        currentPage = doc.getNumberOfPages();
+        contentBottomY = (doc as any).lastAutoTable.finalY;
       }
 
       if (pdfRemarks.trim()) {
@@ -818,9 +772,9 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   };
 
   const metricChartConfigs = [
-    { title: "MIC Value Distribution", axisLabel: "MIC Value", aliases: ["MIC", "MICRON"], color: "#dc2626", chartId: "cotton-mic-chart", filename: "MIC_Value_Distribution.png", rangeWidth: 0.3, thresholdRanges: true },
-    { title: "+b Value Distribution", axisLabel: "+b Value", aliases: ["+B"], color: "#0f766e", chartId: "cotton-plus-b-chart", filename: "Plus_B_Value_Distribution.png", rangeWidth: 0.5, tickAngle: -45 },
-  ].flatMap(({ title, axisLabel, aliases, color, chartId, filename, rangeWidth, thresholdRanges = false, tickAngle = 0 }) => {
+    { title: "MIC Value Distribution", sheetName: "MIC Distribution", axisLabel: "MIC Value", aliases: ["MIC", "MICRON"], rangeWidth: 0.3, thresholdRanges: true },
+    { title: "+b Value Distribution", sheetName: "+b Distribution", axisLabel: "+b Value", aliases: ["+B"], rangeWidth: 0.5 },
+  ].flatMap(({ title, sheetName, axisLabel, aliases, rangeWidth, thresholdRanges = false }) => {
     const columnIndex = header.findIndex((name) => aliases.includes(String(name).trim().toUpperCase()));
     if (columnIndex === -1) return [];
     const countByValue = new Map<number, number>();
@@ -877,7 +831,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     } else {
       data = Array.from(countByValue, ([value, count]) => ({ value, count }));
     }
-    return data.length ? [{ title, axisLabel, color, chartId, filename, tickAngle, data }] : [];
+    return data.length ? [{ title, sheetName, axisLabel, data }] : [];
   });
 
   return (
@@ -1196,51 +1150,28 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
 
           {metricChartConfigs.length > 0 && (
             <div className="grid grid-cols-1 gap-6">
-              {metricChartConfigs.map(({ title, axisLabel, color, data, chartId, filename, tickAngle }) => (
+              {metricChartConfigs.map(({ title, axisLabel, data }) => (
                 <section key={title} className="rounded border border-gray-200 bg-white p-4 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="mb-3">
                     <h2 className="text-sm font-bold text-gray-700">{title}</h2>
-                    <button
-                      type="button"
-                      aria-label={`Download ${title} chart`}
-                      title="Download chart as PNG"
-                      onClick={() => void downloadChartPng(chartId, filename)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-                    >
-                      <span aria-hidden="true">↓</span>
-                    </button>
                   </div>
-                  <div id={chartId} className="h-96 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={data} margin={{ top: 32, right: 20, bottom: 20, left: 8 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis
-                          dataKey="value"
-                          type="category"
-                          interval={tickAngle === 0 ? "preserveStartEnd" : 0}
-                          angle={tickAngle}
-                          textAnchor={tickAngle === 0 ? "middle" : "end"}
-                          height={tickAngle === 0 ? 75 : 105}
-                          tickMargin={10}
-                          tick={{ fontSize: 11, fontWeight: 700 }}
-                          tickFormatter={(value: string | number) => typeof value === "number" ? value.toFixed(2) : value}
-                          label={{ value: axisLabel, position: "insideBottom", offset: -5, style: { fontWeight: 700 } }}
-                        />
-                        <YAxis
-                          allowDecimals={false}
-                          domain={[0, (dataMax: number) => dataMax + Math.max(2, dataMax * 0.12)]}
-                          tick={{ fontWeight: 700 }}
-                          label={{ value: "No. of Bales", angle: -90, position: "insideLeft", style: { fontWeight: 700 } }}
-                        />
-                        <Tooltip
-                          labelFormatter={(value) => `${axisLabel}: ${typeof value === "number" ? value.toFixed(2) : value}`}
-                          formatter={(value) => [Number(value), "No. of Bales"]}
-                        />
-                        <Bar dataKey="count" fill={color} name="No. of Bales" radius={[3, 3, 0, 0]}>
-                          <LabelList dataKey="count" position="top" offset={8} fill="#374151" fontSize={12} fontWeight="bold" />
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                  <div className="overflow-x-auto">
+                    <table className="w-full max-w-xl border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-gray-100 text-left text-gray-700">
+                          <th className="border border-gray-300 px-3 py-2">{axisLabel}</th>
+                          <th className="border border-gray-300 px-3 py-2 text-center">No. of Bales</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.map(({ value, count }) => (
+                          <tr key={String(value)} className="hover:bg-gray-50">
+                            <td className="border border-gray-300 px-3 py-2">{value}</td>
+                            <td className="border border-gray-300 px-3 py-2 text-center">{count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </section>
               ))}
