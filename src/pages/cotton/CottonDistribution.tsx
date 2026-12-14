@@ -58,6 +58,16 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   const [showLotDropdown, setShowLotDropdown] = useState(false);
   const [showSupDropdown, setShowSupDropdown] = useState(false);
 
+  const availableLots = useMemo(() => {
+    const supplierLots = new Set(
+      rows
+        .filter((row) => selectedSuppliers.has(String(row[0] ?? "").trim()))
+        .map((row) => String(row[1] ?? "").trim())
+        .filter(Boolean)
+    );
+    return uniqueLots.filter((lot) => supplierLots.has(lot));
+  }, [rows, selectedSuppliers, uniqueLots]);
+
   const resetState = () => {
     setRows([]);
     setHeader([]);
@@ -126,13 +136,21 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     const parameterColumns = header
       .map((name, index) => ({ name: String(name).trim(), index }))
       .filter(({ name, index }) => index >= 2 && name && filtered.some((row) => cleanNumericValue(row[index]) !== null));
+    const micColumnIndex = header.findIndex((name) => {
+      const normalizedName = String(name).trim().toUpperCase();
+      return normalizedName === "MIC" || normalizedName === "MICRON";
+    });
     const byLot = new Map<string, Map<number, number[]>>();
     const baleCounts = new Map<string, number>();
+    const belowMicThresholdCounts = new Map<string, number>();
 
     filtered.forEach((row) => {
       const lot = String(row[1] ?? "").trim();
       if (!lot) return;
       baleCounts.set(lot, (baleCounts.get(lot) || 0) + 1);
+      if (micColumnIndex >= 0 && (cleanNumericValue(row[micColumnIndex]) ?? Infinity) < 3.8) {
+        belowMicThresholdCounts.set(lot, (belowMicThresholdCounts.get(lot) || 0) + 1);
+      }
       if (!byLot.has(lot)) byLot.set(lot, new Map());
       const lotParameters = byLot.get(lot)!;
       parameterColumns.forEach(({ index }) => {
@@ -147,6 +165,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     const lots = Array.from(byLot, ([lot, valuesByColumn]) => ({
       lot,
       totalBales: baleCounts.get(lot) || 0,
+      belowMicThresholdBales: belowMicThresholdCounts.get(lot) || 0,
       averages: parameterColumns.map(({ index }) => {
         const values = valuesByColumn.get(index) || [];
         return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
@@ -160,8 +179,18 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     const overallStatistics = parameterColumns.map(({ index }) => summarizeParameterValues(
       filtered.map((row) => cleanNumericValue(row[index])).filter((value): value is number => value !== null)
     ));
+    const overallBelowMicThresholdBales = micColumnIndex < 0
+      ? 0
+      : filtered.filter((row) => (cleanNumericValue(row[micColumnIndex]) ?? Infinity) < 3.8).length;
 
-    return { parameterColumns, lots, overall, overallStatistics, totalBales: filtered.length };
+    return {
+      parameterColumns,
+      lots,
+      overall,
+      overallStatistics,
+      totalBales: filtered.length,
+      overallBelowMicThresholdBales,
+    };
   }, [header, rows, selectedLots, selectedSuppliers]);
 
   const averageDisplayColumns = averageResults.parameterColumns.flatMap(({ name }, parameterIndex) => {
@@ -491,14 +520,15 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   const downloadExcel = async () => {
     if (activeView === "averages") {
       const averageAOA: any[][] = [
-        ["Lot No", "Total Bales", ...averageDisplayColumns.map(({ label }) => label)],
-        ...averageResults.lots.map(({ lot, totalBales, averages, statistics }) => [
+        ["Lot No", "Total Bales", "<3.8", ...averageDisplayColumns.map(({ label }) => label)],
+        ...averageResults.lots.map(({ lot, totalBales, belowMicThresholdBales, averages, statistics }) => [
           lot,
           totalBales,
+          belowMicThresholdBales,
           ...formatAverageRow(averages, statistics),
         ]),
-        ["Overall Average", averageResults.totalBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
-        ...overallStatisticRows.map(({ label, kind }) => [label, "", ...formatOverallStatisticRow(kind)]),
+        ["Overall Average", averageResults.totalBales, averageResults.overallBelowMicThresholdBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
+        ...overallStatisticRows.map(({ label, kind }) => [label, "", "", ...formatOverallStatisticRow(kind)]),
       ];
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Average Results");
@@ -506,6 +536,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
       ws.columns = [
         { width: 22 },
         { width: 14 },
+        { width: 10 },
         ...averageDisplayColumns.map(() => ({ width: 14 })),
       ];
 
@@ -615,15 +646,16 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     let currentPage = 1;
 
     if (activeView === "averages") {
-      const averageHead = [["Lot No", "Total Bales", ...averageDisplayColumns.map(({ label }) => label)]];
+      const averageHead = [["Lot No", "Total Bales", "<3.8", ...averageDisplayColumns.map(({ label }) => label)]];
       const averageBody = [
-        ...averageResults.lots.map(({ lot, totalBales, averages, statistics }) => [
+        ...averageResults.lots.map(({ lot, totalBales, belowMicThresholdBales, averages, statistics }) => [
           lot,
           totalBales,
+          belowMicThresholdBales,
           ...formatAverageRow(averages, statistics),
         ]),
-        ["Overall Average", averageResults.totalBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
-        ...overallStatisticRows.map(({ label, kind }) => [label, "", ...formatOverallStatisticRow(kind)]),
+        ["Overall Average", averageResults.totalBales, averageResults.overallBelowMicThresholdBales, ...formatAverageRow(averageResults.overall, averageResults.overallStatistics)],
+        ...overallStatisticRows.map(({ label, kind }) => [label, "", "", ...formatOverallStatisticRow(kind)]),
       ];
 
       autoTable(doc, {
@@ -986,19 +1018,27 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
               onClick={() => setShowLotDropdown(!showLotDropdown)}
               className="px-4 py-2 bg-white border border-gray-300 rounded shadow-sm text-sm font-medium hover:bg-gray-50 flex items-center gap-2"
             >
-              Select Lots ({selectedLots.size}) <span className="text-[10px]">▼</span>
+              Select Lots ({availableLots.filter((lot) => selectedLots.has(lot)).length}) <span className="text-[10px]">▼</span>
             </button>
             {showLotDropdown && (
               <div className="absolute z-20 mt-1 w-56 bg-white border border-gray-200 rounded shadow-xl max-h-64 overflow-y-auto p-2">
                 <label className="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 rounded cursor-pointer font-bold">
                   <input
                     type="checkbox"
-                    checked={selectedLots.size === uniqueLots.length}
-                    onChange={() => toggleAll(uniqueLots, selectedLots, setSelectedLots)}
+                    checked={availableLots.length > 0 && availableLots.every((lot) => selectedLots.has(lot))}
+                    onChange={() => setSelectedLots((current) => {
+                      const allAvailableSelected = availableLots.every((lot) => current.has(lot));
+                      const next = new Set(current);
+                      availableLots.forEach((lot) => {
+                        if (allAvailableSelected) next.delete(lot);
+                        else next.add(lot);
+                      });
+                      return next;
+                    })}
                   />
                   All
                 </label>
-                {uniqueLots.map((lot) => (
+                {availableLots.map((lot) => (
                   <label key={lot} className="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 rounded cursor-pointer text-sm">
                     <input
                       type="checkbox"
@@ -1086,16 +1126,18 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 <tr className="bg-gray-100 text-left text-gray-700">
                   <th className="whitespace-nowrap border border-gray-300 px-3 py-2">Lot No</th>
                   <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-right">Total Bales</th>
+                  <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-right">&lt;3.8</th>
                   {averageDisplayColumns.map(({ label, parameterIndex, kind }) => (
                     <th key={`${parameterIndex}-${kind}`} className="border border-gray-300 px-3 py-2 text-right">{label}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {averageResults.lots.map(({ lot, totalBales, averages, statistics }) => (
+                {averageResults.lots.map(({ lot, totalBales, belowMicThresholdBales, averages, statistics }) => (
                   <tr key={lot} className="hover:bg-gray-50">
                     <td className="whitespace-nowrap border border-gray-300 px-3 py-2 font-medium">{lot}</td>
                     <td className="border border-gray-300 px-3 py-2 text-center">{totalBales}</td>
+                    <td className="border border-gray-300 px-3 py-2 text-center">{belowMicThresholdBales}</td>
                     {formatAverageRow(averages, statistics).map((value, index) => {
                       const column = averageDisplayColumns[index];
                       const cv = column.kind === "cv" ? statistics[column.parameterIndex]?.cv : null;
@@ -1114,6 +1156,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 <tr className="bg-red-50 font-bold">
                   <td className="whitespace-nowrap border border-gray-300 px-3 py-2">Overall Average</td>
                   <td className="border border-gray-300 px-3 py-2 text-center">{averageResults.totalBales}</td>
+                  <td className="border border-gray-300 px-3 py-2 text-center">{averageResults.overallBelowMicThresholdBales}</td>
                   {formatAverageRow(averageResults.overall, averageResults.overallStatistics).map((value, index) => {
                     const column = averageDisplayColumns[index];
                     const cv = column.kind === "cv" ? averageResults.overallStatistics[column.parameterIndex]?.cv : null;
@@ -1132,6 +1175,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                   <tr key={label} className="bg-gray-50 font-semibold">
                     <td className="whitespace-nowrap border border-gray-300 px-3 py-2">{label}</td>
                     <td className="border border-gray-300 px-3 py-2"></td>
+                    <td className="border border-gray-300 px-3 py-2"></td>
                     {formatOverallStatisticRow(kind).map((value, index) => (
                       <td key={index} className="border border-gray-300 px-3 py-2 text-right">
                         {value}
@@ -1141,7 +1185,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
                 ))}
                 {averageResults.parameterColumns.length === 0 && (
                   <tr>
-                    <td colSpan={averageDisplayColumns.length + 2} className="border border-gray-300 px-3 py-4 text-center text-gray-500">No numeric parameters in the selected data.</td>
+                    <td colSpan={averageDisplayColumns.length + 3} className="border border-gray-300 px-3 py-4 text-center text-gray-500">No numeric parameters in the selected data.</td>
                   </tr>
                 )}
               </tbody>

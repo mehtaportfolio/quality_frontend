@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { supabase } from "../supabaseClient";
 
 interface LoginProps {
@@ -6,42 +6,15 @@ interface LoginProps {
 }
 
 const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
-  const [role, setRole] = useState("User");
-  const [fullName, setFullName] = useState("");
+  const [role, setRole] = useState("Admin");
   const [secretPassword, setSecretPassword] = useState("");
-  const [names, setNames] = useState<string[]>([]);
   const [showSecretModal, setShowSecretModal] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    const fetchNames = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("login_details")
-          .select("full_name")
-          .order("full_name", { ascending: true });
-
-        if (error) throw error;
-
-        if (data) {
-          const uniqueNames = [...new Set(data.map((item) => item.full_name))].filter(Boolean);
-          setNames(uniqueNames as string[]);
-        }
-      } catch (err) {
-        console.error("Failed to fetch names:", err);
-      }
-    };
-    fetchNames();
-  }, []);
-
   const handleInitialSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!fullName) {
-      setError("Please select your full name");
-      return;
-    }
     setShowSecretModal(true);
   };
 
@@ -56,12 +29,11 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         .from("login_details")
         .select("*")
         .eq("role", role)
-        .eq("full_name", fullName)
         .eq("secret_password", secretPassword)
         .single();
 
       if (fetchError || !data) {
-        setError("Invalid login details. Please check your role, name, and password.");
+        setError("Invalid login details. Please check your role and password.");
         setShowSecretModal(false);
         setSecretPassword("");
         return;
@@ -102,20 +74,28 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-100">
-      <div className="w-full max-w-md p-8 space-y-6 bg-white rounded-xl shadow-lg border border-red-100 relative">
-        <div className="text-center">
-          <h2 className="text-3xl font-bold text-red-700">Quality App Login</h2>
+    <div className="relative isolate flex items-center justify-center min-h-screen bg-gray-100 overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="absolute top-10 left-1/2 -translate-x-1/2 pointer-events-none select-none"
+      >
+        <span className="whitespace-nowrap text-5xl sm:text-7xl font-black tracking-widest text-red-800 opacity-[0.07]">
+          Quality
+        </span>
+      </div>
+      <div className="relative z-10 w-full max-w-md p-8 space-y-6 bg-white rounded-xl shadow-lg border border-red-100">
+        <div className="relative z-10 text-center">
+          <h2 className="text-3xl font-bold text-red-700">Quality Dashboard Login</h2>
           <p className="mt-2 text-gray-600">Please enter your details to access the dashboard</p>
         </div>
 
         {error && (
-          <div className="p-3 text-sm text-red-700 bg-red-100 rounded-lg border border-red-200">
+          <div className="relative z-10 p-3 text-sm text-red-700 bg-red-100 rounded-lg border border-red-200">
             {error}
           </div>
         )}
 
-        <form className="space-y-4" onSubmit={handleInitialSubmit}>
+        <form className="relative z-10 space-y-4" onSubmit={handleInitialSubmit}>
           <div>
             <label className="block text-sm font-medium text-gray-700">Role</label>
             <select
@@ -124,26 +104,7 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
               onChange={(e) => setRole(e.target.value)}
             >
               <option value="Admin">Admin</option>
-              <option value="Manager">Manager</option>
-              <option value="User">User</option>
-              <option value="Viewer">Viewer</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Full Name</label>
-            <select
-              required
-              className="w-full px-4 py-2 mt-1 border rounded-lg focus:ring-red-500 focus:border-red-500 outline-none"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-            >
-              <option value="">Select Full Name</option>
-              {names.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
+              <option value="Manager">User</option>
             </select>
           </div>
 

@@ -88,7 +88,7 @@ export default function Home({
 
       {/* Uster Quantum Daily Report Card */}
       <div
-        onClick={() => window.open("https://uster-quantum-daily-report.smpl-qa-manthan.workers.dev/", "_blank")}
+        onClick={() => window.open("https://uster-quantum-daily-report.qualitypm.workers.dev/", "_blank")}
         className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
                    hover:shadow-lg hover:border-red-300 transition"
       >
