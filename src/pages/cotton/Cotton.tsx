@@ -1,28 +1,24 @@
-import { useRolePermissions, type Role } from "../../hooks/useRolePermissions";
-
-interface User {
-  role: Role;
-  full_name: string;
-}
+import { canAccessPage, type PageAccessUser } from "../../hooks/useRolePermissions";
 
 export default function Cotton({ 
   user,
   onOpenMixing,
   onOpenPlanning, 
-  onOpenDistribution 
+  onOpenDistribution,
+  onOpenIndianCottonManagement
 }: { 
-  user: User;
+  user: PageAccessUser;
   onOpenMixing: () => void;
   onOpenPlanning: () => void;
   onOpenDistribution: () => void;
+  onOpenIndianCottonManagement: () => void;
 }) {
-  const permissions = useRolePermissions(user.role);
-  
   const buttons = [
-    { label: "Cotton Mixing", description: "Analyze and manage cotton mixing details", action: onOpenMixing },
-    { label: "Cotton Planning", description: "Plan cotton requirements and usage", action: onOpenPlanning },
-    { label: "Cotton Distribution", description: "Track cotton distribution across units", action: onOpenDistribution },
-  ];
+    { page: "cotton-mixing", label: "Cotton Mixing", description: "Analyze and manage cotton mixing details", action: onOpenMixing },
+    { page: "cotton-planning", label: "Cotton Planning", description: "Plan cotton requirements and usage", action: onOpenPlanning },
+    { page: "cotton-distribution", label: "Cotton Distribution", description: "Track cotton distribution across units", action: onOpenDistribution },
+    { page: "indian-cotton-management", label: "Indian Cotton Management", description: "Manage Indian cotton records and details", action: onOpenIndianCottonManagement },
+  ] as const;
 
   return (
     <div className="space-y-6">
@@ -31,9 +27,9 @@ export default function Cotton({
       </div>
 
       <div className="flex flex-wrap gap-6">
-        {buttons.map((btn, index) => (
+        {buttons.filter((btn) => canAccessPage(user, btn.page)).map((btn) => (
           <div
-            key={index}
+            key={btn.page}
             className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
                        hover:shadow-lg hover:border-red-300 transition"
             onClick={btn.action}

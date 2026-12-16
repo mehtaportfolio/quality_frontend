@@ -1,11 +1,10 @@
 
 
-import { type Role } from "../hooks/useRolePermissions";
-
-interface User {
-  role: Role;
-  full_name: string;
-}
+import {
+  canAccessPage,
+  PAGE_ACCESS_OPTIONS,
+  type PageAccessUser,
+} from "../hooks/useRolePermissions";
 
 export default function Home({
   user,
@@ -16,7 +15,7 @@ export default function Home({
   onOpenYarnRealization,
   onOpenContainerStuffing,
 }: {
-  user: User;
+  user: PageAccessUser;
   onOpenComplaint: () => void;
   onOpenDispatch: () => void;
   onOpenResults: () => void;
@@ -24,91 +23,76 @@ export default function Home({
   onOpenYarnRealization: () => void;
   onOpenContainerStuffing: () => void;
 }) {
+  const cards = [
+    {
+      page: "container-stuffing",
+      title: "Container Stuffing",
+      description: "Calculate optimal carton stuffing in containers",
+      action: onOpenContainerStuffing,
+    },
+    {
+      page: "cotton",
+      title: "Cotton Details & Its Mixing Analysis",
+      description: "View cotton mixing, planning & distribution",
+      action: onOpenCotton,
+    },
+    {
+      page: "complaint",
+      title: "Complaint Analysis",
+      description: "View yarn & fabric complaint details",
+      action: onOpenComplaint,
+    },
+    {
+      page: "dispatch",
+      title: "Dispatch Details",
+      description: "View all dispatch details by division",
+      action: onOpenDispatch,
+    },
+    {
+      page: "dispatch-results",
+      title: "Dispatch Results",
+      description: "View quality results for dispatch",
+      action: onOpenResults,
+    },
+    {
+      page: "uster-report",
+      title: "Uster Quantum Daily Report",
+      description: "View Uster Quantum daily reports",
+      action: () => window.open("https://uster-quantum-daily-report.qualitypm.workers.dev/", "_blank"),
+    },
+    {
+      page: "yarn-realization",
+      title: "Yarn Realization",
+      description: "View latest yarn realization data",
+      action: onOpenYarnRealization,
+    },
+  ] as const;
+  const visibleCards = cards.filter((card) => canAccessPage(user, card.page));
+  const hasAssignedPages = PAGE_ACCESS_OPTIONS.some(
+    ({ key }) => key !== "home" && canAccessPage(user, key)
+  );
+
   return (
-    <div className="flex flex-wrap gap-6">
-      {/* Container Stuffing Card */}
-      <div
-        onClick={onOpenContainerStuffing}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Container Stuffing</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          Calculate optimal carton stuffing in containers
-        </p>
+    visibleCards.length === 0 ? (
+      <p className="text-gray-600">
+        {hasAssignedPages
+          ? "Your assigned pages are available from the Go to page menu."
+          : "No dashboard pages have been assigned to this account."}
+      </p>
+    ) : (
+      <div className="flex flex-wrap gap-6">
+        {visibleCards.map((card) => (
+          <div
+            key={card.page}
+            onClick={card.action}
+            className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
+                       hover:shadow-lg hover:border-red-300 transition"
+          >
+            <h3 className="text-lg font-bold text-red-700">{card.title}</h3>
+            <p className="text-sm text-gray-600 mt-2">{card.description}</p>
+          </div>
+        ))}
       </div>
-
-      {/* Cotton Details Card */}
-      <div
-        onClick={onOpenCotton}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Cotton Details & Its Mixing Analysis</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View cotton mixing, planning & distribution
-        </p>
-      </div>
-
-      {/* Complaint Analysis Card */}
-      <div
-        onClick={onOpenComplaint}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Complaint Analysis</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View yarn & fabric complaint details
-        </p>
-      </div>
-
-      {/* Dispatch Details Card */}
-      <div
-        onClick={onOpenDispatch}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Dispatch Details</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View all dispatch details by division
-        </p>
-      </div>
-
-      {/* Dispatch Results Card */}
-      <div
-        onClick={onOpenResults}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Dispatch Results</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View quality results for dispatch
-        </p>
-      </div>
-
-      {/* Uster Quantum Daily Report Card */}
-      <div
-        onClick={() => window.open("https://uster-quantum-daily-report.qualitypm.workers.dev/", "_blank")}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Uster Quantum Daily Report</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View Uster Quantum daily reports
-        </p>
-      </div>
-
-      {/* Yarn Realization Card */}
-      <div
-        onClick={onOpenYarnRealization}
-        className="bg-white border border-gray-200 rounded-lg shadow p-6 w-72 cursor-pointer
-                   hover:shadow-lg hover:border-red-300 transition"
-      >
-        <h3 className="text-lg font-bold text-red-700">Yarn Realization</h3>
-        <p className="text-sm text-gray-600 mt-2">
-          View latest yarn realization data
-        </p>
-      </div>
-    </div>
+    )
   );
 }

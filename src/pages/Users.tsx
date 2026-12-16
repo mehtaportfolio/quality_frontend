@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from "react";
 import { API_BASE_URL } from "../config";
-import { useRolePermissions, type Role } from "../hooks/useRolePermissions";
+import {
+  PAGE_ACCESS_OPTIONS,
+  useRolePermissions,
+  type PageKey,
+  type Role,
+} from "../hooks/useRolePermissions";
 
 interface User {
   id: string;
-  role: string;
+  role: Role;
   full_name: string;
   secret_password?: string;
   work_details: string | null;
+  page_permissions?: PageKey[] | null;
 }
 
 interface UsersProps {
@@ -28,7 +34,8 @@ const Users: React.FC<UsersProps> = ({ user }) => {
     role: "User",
     full_name: "",
     secret_password: "",
-    work_details: ""
+    work_details: "",
+    page_permissions: [] as PageKey[],
   });
 
   useEffect(() => {
@@ -56,7 +63,7 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       } else {
         setError("Failed to fetch users");
       }
-    } catch (err) {
+    } catch {
       setError("An error occurred while fetching users");
     } finally {
       setLoading(false);
@@ -69,7 +76,8 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       role: "User",
       full_name: "",
       secret_password: "",
-      work_details: ""
+      work_details: "",
+      page_permissions: [],
     });
     setIsModalOpen(true);
   };
@@ -80,7 +88,8 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       role: user.role,
       full_name: user.full_name,
       secret_password: user.secret_password || "",
-      work_details: user.work_details || ""
+      work_details: user.work_details || "",
+      page_permissions: (user.page_permissions || []).filter((page) => page !== "home"),
     });
     setIsModalOpen(true);
   };
@@ -97,7 +106,7 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       } else {
         alert("Failed to delete user");
       }
-    } catch (err) {
+    } catch {
       alert("An error occurred during deletion");
     }
   };
@@ -113,7 +122,12 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       const response = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData)
+        body: JSON.stringify({
+          ...formData,
+          page_permissions: formData.role === "Admin"
+            ? PAGE_ACCESS_OPTIONS.map(({ key }) => key)
+            : formData.page_permissions,
+        })
       });
       const data = await response.json();
       if (data.success) {
@@ -122,7 +136,7 @@ const Users: React.FC<UsersProps> = ({ user }) => {
       } else {
         alert(data.message || "Failed to save user");
       }
-    } catch (err) {
+    } catch {
       alert("An error occurred while saving user");
     }
   };
@@ -217,7 +231,15 @@ const Users: React.FC<UsersProps> = ({ user }) => {
                 <select
                   className="w-full px-3 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-red-500"
                   value={formData.role}
-                  onChange={(e) => setFormData({...formData, role: e.target.value})}
+                  onChange={(e) => setFormData({
+                    ...formData,
+                    role: e.target.value,
+                    page_permissions: e.target.value === "Admin"
+                      ? PAGE_ACCESS_OPTIONS.map(({ key }) => key)
+                      : formData.role === "Admin"
+                        ? []
+                        : formData.page_permissions,
+                  })}
                 >
                   <option value="Admin">Admin</option>
                   <option value="Manager">Manager</option>
@@ -234,6 +256,35 @@ const Users: React.FC<UsersProps> = ({ user }) => {
                   onChange={(e) => setFormData({...formData, work_details: e.target.value})}
                 />
               </div>
+              <fieldset className="space-y-2">
+                <legend className="block text-sm font-medium text-gray-700">Page Access</legend>
+                <p className="text-xs text-gray-500">
+                  Select the pages this account can open. Administrators always have access to every page.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border p-3">
+                  {PAGE_ACCESS_OPTIONS.filter(({ key }) => key !== "home").map(({ key, label }) => {
+                    const isAdmin = formData.role === "Admin";
+                    const checked = isAdmin || formData.page_permissions.includes(key);
+                    return (
+                      <label key={key} className="flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={isAdmin}
+                          onChange={(event) => {
+                            const pagePermissions = event.target.checked
+                              ? [...formData.page_permissions, key]
+                              : formData.page_permissions.filter((page) => page !== key);
+                            setFormData({ ...formData, page_permissions: pagePermissions });
+                          }}
+                          className="rounded border-gray-300 text-red-600 focus:ring-red-500"
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
               <div className="flex space-x-3 pt-4">
                 <button
                   type="button"

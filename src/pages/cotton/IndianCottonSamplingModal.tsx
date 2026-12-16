@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useState } from "react";
+import { API_BASE_URL } from "../../config";
+
+interface PendingSamplingBargain {
+  bargainNo: string;
+  category: string;
+  categoryType: string;
+}
+
+interface SamplingCategoryFilter {
+  category: string;
+  categoryType: string;
+}
+
+export default function IndianCottonSamplingModal({
+  categoryFilter,
+  onClose,
+  onMarked,
+}: {
+  categoryFilter: SamplingCategoryFilter | null;
+  onClose: () => void;
+  onMarked: () => void;
+}) {
+  const [bargains, setBargains] = useState<PendingSamplingBargain[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [markingBargainNo, setMarkingBargainNo] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const loadBargains = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/pending`);
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load pending sampling bargains.");
+      }
+      const pendingBargains: PendingSamplingBargain[] = result.data;
+      setBargains(
+        categoryFilter
+          ? pendingBargains.filter(
+              (bargain) =>
+                bargain.category === categoryFilter.category &&
+                bargain.categoryType === categoryFilter.categoryType
+            )
+          : pendingBargains
+      );
+    } catch (loadError) {
+      console.error("Failed to load pending sampling bargains:", loadError);
+      setError(loadError instanceof Error ? loadError.message : "Failed to load pending sampling bargains.");
+    } finally {
+      setLoading(false);
+    }
+  }, [categoryFilter]);
+
+  useEffect(() => {
+    void loadBargains();
+  }, [loadBargains]);
+
+  const markSampled = async (bargainNo: string) => {
+    setMarkingBargainNo(bargainNo);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/mark`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bargainNo }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to save sampling status.");
+      }
+
+      setBargains((current) => current.filter((bargain) => bargain.bargainNo !== bargainNo));
+      setMessage(`Sampling marked done for ${bargainNo}.`);
+      onMarked();
+    } catch (saveError) {
+      console.error("Failed to save cotton sampling status:", saveError);
+      setError(saveError instanceof Error ? saveError.message : "Failed to save sampling status.");
+    } finally {
+      setMarkingBargainNo(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pending-sampling-title"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50 p-5">
+          <div>
+            <h3 id="pending-sampling-title" className="text-xl font-bold text-gray-800">
+              {categoryFilter
+                ? `Pending Sampling: ${categoryFilter.category} (${categoryFilter.categoryType})`
+                : "Pending Sampling"}
+            </h3>
+            <p className="mt-1 text-xs text-gray-500">Tick a bargain to record that sampling is complete.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close pending sampling dialog"
+            className="text-2xl leading-none text-gray-400 hover:text-gray-600"
+          >
+            &times;
+          </button>
+        </div>
+
+        {error && (
+          <div role="alert" className="mx-5 mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+        {message && (
+          <div role="status" className="mx-5 mt-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">
+            {message}
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-auto p-5">
+          {loading ? (
+            <p className="py-8 text-center text-sm text-gray-500">Loading pending bargains...</p>
+          ) : bargains.length > 0 ? (
+            <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
+              <thead className="sticky top-0 bg-gray-100">
+                <tr>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Index</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">BARGAINNO</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category Type</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700">Sampled</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bargains.map((bargain, index) => {
+                  const isSaving = markingBargainNo === bargain.bargainNo;
+                  return (
+                    <tr key={bargain.bargainNo} className="hover:bg-gray-50">
+                      <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-500">{index + 1}</td>
+                      <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 font-semibold text-gray-800">
+                        {bargain.bargainNo}
+                      </td>
+                      <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.category}</td>
+                      <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.categoryType}</td>
+                      <td className="border-b border-gray-100 px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSaving}
+                          onChange={() => void markSampled(bargain.bargainNo)}
+                          disabled={markingBargainNo !== null}
+                          aria-label={`Mark BARGAINNO ${bargain.bargainNo} as sampled`}
+                          className="h-5 w-5 cursor-pointer accent-green-600 disabled:cursor-wait"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <p className="py-8 text-center text-sm text-gray-500">No pending sampling bargains.</p>
+          )}
+        </div>
+
+        <div className="flex justify-end border-t border-gray-100 bg-gray-50 p-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-5 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

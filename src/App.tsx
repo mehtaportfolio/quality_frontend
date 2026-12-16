@@ -7,31 +7,60 @@ import Cotton from "./pages/cotton/Cotton";
 import CottonMixing from "./pages/cotton/CottonMixing";
 import CottonPlanning from "./pages/cotton/CottonPlanning";
 import CottonDistribution from "./pages/cotton/CottonDistribution";
+import IndianCottonManagement from "./pages/cotton/IndianCottonManagement";
 import YarnRealization from "./pages/yarn-realization/YarnRealization";
 import ContainerStuffing from "./pages/container-stuffing/ContainerStuffing";
 import Users from "./pages/Users";
 import Login from "./components/Login";
 import { API_BASE_URL } from "./config";
+import {
+  canAccessPage,
+  PAGE_ACCESS_OPTIONS,
+  type PageAccessUser,
+  type PageKey,
+  type Role,
+} from "./hooks/useRolePermissions";
+
+type DashboardTab = Exclude<PageKey, "uster-report"> | "users";
+
+interface AppUser extends PageAccessUser {
+  id: string;
+  full_name: string;
+  role: Role;
+}
+
+function getDefaultTab(user: AppUser): DashboardTab {
+  if (user.role === "Admin") return "home";
+
+  const firstAvailablePage = PAGE_ACCESS_OPTIONS.find(
+    ({ key }) =>
+      key !== "home" &&
+      key !== "uster-report" &&
+      user.page_permissions?.includes(key) === true
+  );
+  return firstAvailablePage && firstAvailablePage.key !== "uster-report"
+    ? firstAvailablePage.key
+    : "home";
+}
+
+function getAccessibleTab(value: string, user: AppUser): DashboardTab | null {
+  if (value === "users") return user.role === "Admin" ? "users" : null;
+
+  const page = PAGE_ACCESS_OPTIONS.find(({ key }) => key === value);
+  return page && page.key !== "uster-report" && canAccessPage(user, page.key)
+    ? page.key
+    : null;
+}
 
 function App() {
-  const [user, setUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<
-    "home" | "complaint" | "dispatch" | "dispatch-results" | "cotton" | "cotton-mixing" | "cotton-planning" | "cotton-distribution" | "yarn-realization" | "users" | "container-stuffing"
-  >("home");
-  const [showComplaintTab, setShowComplaintTab] = useState(false);
-  const [showDispatchTab, setShowDispatchTab] = useState(false);
-  const [showDispatchResultsTab, setShowDispatchResultsTab] = useState(false);
-  const [showCottonTab, setShowCottonTab] = useState(false);
-  const [showCottonMixingTab, setShowCottonMixingTab] = useState(false);
-  const [showCottonPlanningTab, setShowCottonPlanningTab] = useState(false);
-  const [showCottonDistributionTab, setShowCottonDistributionTab] = useState(false);
-  const [showYarnRealizationTab, setShowYarnRealizationTab] = useState(false);
-  const [showContainerStuffingTab, setShowContainerStuffingTab] = useState(false);
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [activeTab, setActiveTab] = useState<DashboardTab>("home");
   const [restarting, setRestarting] = useState(false);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
 
-  const handleLoginSuccess = (loggedInUser: any) => {
+  const handleLoginSuccess = (loggedInUser: AppUser) => {
     setUser(loggedInUser);
+    setActiveTab(getDefaultTab(loggedInUser));
   };
 
   const handleLogout = () => {
@@ -70,6 +99,8 @@ function App() {
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
+  const defaultTab = getDefaultTab(user);
+
   return (
     <div className="min-h-screen bg-white flex flex-col">
       {/* Header */}
@@ -78,6 +109,25 @@ function App() {
           Quality Dashboard
         </h1>
         <div className="absolute right-6 top-1/2 -translate-y-1/2 flex items-center space-x-4">
+          <select
+            aria-label="Go to page"
+            className="max-w-40 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700"
+            value={activeTab}
+            onChange={(event) => {
+              const nextTab = getAccessibleTab(event.target.value, user);
+              if (nextTab) {
+                setActiveTab(nextTab);
+                setIsSidebarVisible(false);
+              }
+            }}
+          >
+            {PAGE_ACCESS_OPTIONS.map((page) =>
+              page.key !== "uster-report" && canAccessPage(user, page.key) ? (
+                <option key={page.key} value={page.key}>{page.label}</option>
+              ) : null
+            )}
+            {user.role === "Admin" && <option value="users">Users</option>}
+          </select>
           <div className="text-right hidden sm:block">
             <p className="text-sm font-bold text-gray-800">{user.full_name}</p>
             <p className="text-xs text-gray-500 capitalize">{user.role}</p>
@@ -153,122 +203,39 @@ function App() {
           </button>
 
           <div className={`${isSidebarVisible ? "opacity-100" : "opacity-0 pointer-events-none"} transition-opacity duration-200 space-y-2`}>
-            <SidebarButton
-              label="Home"
-              active={activeTab === "home"}
+            <button
               onClick={() => {
                 setActiveTab("home");
-                setShowComplaintTab(false);
-                setShowDispatchTab(false);
-                setShowDispatchResultsTab(false);
-                setShowCottonTab(false);
-                setShowCottonMixingTab(false);
-                setShowCottonPlanningTab(false);
-                setShowCottonDistributionTab(false);
-                setShowYarnRealizationTab(false);
-                setShowContainerStuffingTab(false);
+                setIsSidebarVisible(false);
               }}
-            />
+              className={`w-full text-left px-4 py-2 rounded font-semibold transition
+                ${activeTab === "home" ? "bg-red-600 text-white" : "text-red-700 hover:bg-red-100"}`}
+            >
+              Home
+            </button>
             {user.role === "Admin" && (
-              <SidebarButton
-                label="Users"
-                active={activeTab === "users"}
+              <button
                 onClick={() => {
                   setActiveTab("users");
                   setIsSidebarVisible(false);
                 }}
-              />
+                className={`w-full text-left px-4 py-2 rounded font-semibold transition
+                  ${activeTab === "users" ? "bg-red-600 text-white" : "text-red-700 hover:bg-red-100"}`}
+              >
+                Users
+              </button>
             )}
-            {showCottonTab && (
-              <SidebarButton
-                label="Cotton Details"
-                active={activeTab === "cotton"}
-                onClick={() => {
-                  setActiveTab("cotton");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showCottonMixingTab && (
-              <SidebarButton
-                label="Cotton Mixing"
-                active={activeTab === "cotton-mixing"}
-                onClick={() => {
-                  setActiveTab("cotton-mixing");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showCottonPlanningTab && (
-              <SidebarButton
-                label="Cotton Planning"
-                active={activeTab === "cotton-planning"}
-                onClick={() => {
-                  setActiveTab("cotton-planning");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showCottonDistributionTab && (
-              <SidebarButton
-                label="Cotton Distribution"
-                active={activeTab === "cotton-distribution"}
-                onClick={() => {
-                  setActiveTab("cotton-distribution");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showComplaintTab && (
-              <SidebarButton
-                label="Complaint"
-                active={activeTab === "complaint"}
-                onClick={() => {
-                  setActiveTab("complaint");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showDispatchTab && (
-              <SidebarButton
-                label="Dispatch"
-                active={activeTab === "dispatch"}
-                onClick={() => {
-                  setActiveTab("dispatch");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showDispatchResultsTab && (
-              <SidebarButton
-                label="Dispatch Results"
-                active={activeTab === "dispatch-results"}
-                onClick={() => {
-                  setActiveTab("dispatch-results");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showYarnRealizationTab && (
-              <SidebarButton
-                label="Yarn Realization"
-                active={activeTab === "yarn-realization"}
-                onClick={() => {
-                  setActiveTab("yarn-realization");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
-            {showContainerStuffingTab && (
-              <SidebarButton
-                label="Container Stuffing"
-                active={activeTab === "container-stuffing"}
-                onClick={() => {
-                  setActiveTab("container-stuffing");
-                  setIsSidebarVisible(false);
-                }}
-              />
-            )}
+            {activeTab !== "home" && activeTab !== "users" ? PAGE_ACCESS_OPTIONS.map((page) =>
+              page.key === activeTab && canAccessPage(user, page.key) ? (
+                <div
+                  key={page.key}
+                  aria-current="page"
+                  className="w-full px-4 py-2 rounded font-semibold bg-red-600 text-white"
+                >
+                  {page.label}
+                </div>
+              ) : null
+            ) : null}
           </div>
         </aside>
 
@@ -277,80 +244,55 @@ function App() {
           {activeTab === "home" && (
             <Home
               user={user}
-              onOpenCotton={() => {
-                setShowCottonTab(true);
-                setActiveTab("cotton");
-                setIsSidebarVisible(false);
-              }}
-              onOpenComplaint={() => {
-                setShowComplaintTab(true);
-                setActiveTab("complaint");
-                setIsSidebarVisible(false);
-              }}
-              onOpenDispatch={() => {
-                setShowDispatchTab(true);
-                setActiveTab("dispatch");
-                setIsSidebarVisible(false);
-              }}
-              onOpenResults={() => {
-                setShowDispatchResultsTab(true);
-                setActiveTab("dispatch-results");
-                setIsSidebarVisible(false);
-              }}
-              onOpenYarnRealization={() => {
-                setShowYarnRealizationTab(true);
-                setActiveTab("yarn-realization");
-                setIsSidebarVisible(false);
-              }}
-              onOpenContainerStuffing={() => {
-                setShowContainerStuffingTab(true);
-                setActiveTab("container-stuffing");
-                setIsSidebarVisible(false);
-              }}
+              onOpenCotton={() => setActiveTab("cotton")}
+              onOpenComplaint={() => setActiveTab("complaint")}
+              onOpenDispatch={() => setActiveTab("dispatch")}
+              onOpenResults={() => setActiveTab("dispatch-results")}
+              onOpenYarnRealization={() => setActiveTab("yarn-realization")}
+              onOpenContainerStuffing={() => setActiveTab("container-stuffing")}
             />
           )}
 
-          {activeTab === "yarn-realization" && (
+          {activeTab === "yarn-realization" && canAccessPage(user, "yarn-realization") && (
             <YarnRealization user={user} />
           )}
 
-          {activeTab === "container-stuffing" && (
+          {activeTab === "container-stuffing" && canAccessPage(user, "container-stuffing") && (
             <ContainerStuffing user={user} />
           )}
 
-          {activeTab === "cotton" && (
+          {activeTab === "cotton" && canAccessPage(user, "cotton") && (
             <Cotton
               user={user}
-              onOpenMixing={() => {
-                setShowCottonMixingTab(true);
-                setActiveTab("cotton-mixing");
-                setIsSidebarVisible(false);
-              }}
-              onOpenPlanning={() => {
-                setShowCottonPlanningTab(true);
-                setActiveTab("cotton-planning");
-                setIsSidebarVisible(false);
-              }}
-              onOpenDistribution={() => {
-                setShowCottonDistributionTab(true);
-                setActiveTab("cotton-distribution");
-                setIsSidebarVisible(false);
-              }}
+              onOpenMixing={() => setActiveTab("cotton-mixing")}
+              onOpenPlanning={() => setActiveTab("cotton-planning")}
+              onOpenDistribution={() => setActiveTab("cotton-distribution")}
+              onOpenIndianCottonManagement={() => setActiveTab("indian-cotton-management")}
             />
           )}
-          {activeTab === "cotton-mixing" && (
-            <CottonMixing user={user} onBack={() => setActiveTab("cotton")} />
+          {activeTab === "cotton-mixing" && canAccessPage(user, "cotton-mixing") && (
+            <CottonMixing user={user} onBack={() => setActiveTab(defaultTab)} />
           )}
-          {activeTab === "cotton-planning" && (
-            <CottonPlanning user={user} onBack={() => setActiveTab("cotton")} />
+          {activeTab === "cotton-planning" && canAccessPage(user, "cotton-planning") && (
+            <CottonPlanning user={user} onBack={() => setActiveTab(defaultTab)} />
           )}
-          {activeTab === "cotton-distribution" && (
-            <CottonDistribution user={user} onBack={() => setActiveTab("cotton")} />
+          {activeTab === "cotton-distribution" && canAccessPage(user, "cotton-distribution") && (
+            <CottonDistribution user={user} onBack={() => setActiveTab(defaultTab)} />
           )}
-          {activeTab === "complaint" && <Complaint user={user} />}
-          {activeTab === "dispatch" && <Dispatch user={user} />}
-          {activeTab === "dispatch-results" && <DispatchResults user={user} />}
-          {activeTab === "users" && <Users user={user} />}
+          {activeTab === "indian-cotton-management" && canAccessPage(user, "indian-cotton-management") && (
+            <IndianCottonManagement
+              onBack={() => setActiveTab("cotton")}
+            />
+          )}
+          {activeTab === "complaint" && canAccessPage(user, "complaint") && <Complaint user={user} />}
+          {activeTab === "dispatch" && canAccessPage(user, "dispatch") && <Dispatch user={user} />}
+          {activeTab === "dispatch-results" && canAccessPage(user, "dispatch-results") && <DispatchResults user={user} />}
+          {activeTab === "users" && user.role === "Admin" && <Users user={user} />}
+          {!(activeTab === "users" ? user.role === "Admin" : canAccessPage(user, activeTab)) && (
+            <div className="p-8 text-center text-gray-600">
+              No pages have been assigned to this account. Contact an administrator.
+            </div>
+          )}
         </main>
       </div>
     </div>
@@ -358,25 +300,3 @@ function App() {
 }
 
 export default App;
-
-/* ---------- Components ---------- */
-
-function SidebarButton({
-  label,
-  active,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`w-full text-left px-4 py-2 rounded font-semibold transition
-        ${active ? "bg-red-600 text-white" : "text-red-700 hover:bg-red-100"}`}
-    >
-      {label}
-    </button>
-  );
-}

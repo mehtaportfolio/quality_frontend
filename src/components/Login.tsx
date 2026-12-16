@@ -1,8 +1,16 @@
 import React, { useState } from "react";
 import { supabase } from "../supabaseClient";
+import type { PageKey, Role } from "../hooks/useRolePermissions";
+
+interface AuthenticatedUser {
+  id: string;
+  full_name: string;
+  role: Role;
+  page_permissions: PageKey[];
+}
 
 interface LoginProps {
-  onLoginSuccess: (user: any) => void;
+  onLoginSuccess: (user: AuthenticatedUser) => void;
 }
 
 const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
@@ -39,30 +47,17 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         return;
       }
 
-      // 2. Perform the "delete and re-insert" logic as per backend pattern
-      // to update last_login (this is what your backend was doing)
-      const userToReinsert = {
-        role: data.role,
-        full_name: data.full_name,
-        secret_password: data.secret_password,
-        last_login: new Date().toISOString(),
-        work_details: data.work_details,
-      };
-
-      await supabase.from("login_details").delete().eq("id", data.id);
-
-      const { data: newData, error: insertError } = await supabase
+      const { error: updateError } = await supabase
         .from("login_details")
-        .insert([userToReinsert])
-        .select()
-        .single();
-
-      if (insertError) throw insertError;
+        .update({ last_login: new Date().toISOString() })
+        .eq("id", data.id);
+      if (updateError) throw updateError;
 
       onLoginSuccess({
-        id: newData.id,
-        full_name: newData.full_name,
-        role: newData.role,
+        id: data.id,
+        full_name: data.full_name,
+        role: data.role,
+        page_permissions: data.page_permissions ?? [],
       });
     } catch (err) {
       setError("An error occurred during login. Please try again.");
