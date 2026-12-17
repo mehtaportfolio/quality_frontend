@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import IndianCottonUploadModal from "./IndianCottonUploadModal";
 import IndianCottonArrivalUploadModal from "./IndianCottonArrivalUploadModal";
+import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
 import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCottonPendingModal";
 import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal";
 import IndianCottonSamplingModal from "./IndianCottonSamplingModal";
@@ -32,6 +34,266 @@ interface SamplingCategory {
   count: number;
 }
 
+type IndianCottonReportRow = Record<string, unknown>;
+type IndianCottonParameterStat = {
+  average: number | null;
+  min: number | null;
+  max: number | null;
+  range: number | null;
+};
+
+const REPORT_FILTER_COLUMNS = [
+  { column: "BARGAINNO", label: "BARGAINNO" },
+  { column: "Category", label: "Category" },
+  { column: "Category Type", label: "Category Type" },
+  { column: "STATION", label: "STATION" },
+  { column: "Arrival date", label: "Arrival date" },
+  { column: "Godwn", label: "Godwn" },
+  { column: "Lotno", label: "Lotno" },
+  { column: "Remarks", label: "Remarks" },
+  { column: "Remark 2", label: "Remark 2" },
+  { column: "Unit", label: "Unit" },
+  { column: "Supplier", label: "Supplier" },
+  { column: "Afis Testing   Date", label: "Afis Testing Date" },
+] as const;
+
+const REPORT_NUMERIC_FILTER_COLUMNS = new Set([
+  "Probe Moisture",
+  "MC",
+  "TRASH%",
+  "SCI",
+  "MIC",
+  "MIC CV%",
+  "LEN",
+  "UNF",
+  "SFI",
+  "STR",
+  "ELG",
+  "Rd",
+  "B",
+  "CSP",
+  "NEP CNT/G",
+  "NEP(UM)",
+  "SCN CNT/G",
+  "SCN(UM)",
+  "SFC(W)",
+  "UQL",
+  "L(N)",
+  "SFC(N)",
+  "FINE",
+  "IFC%",
+  "MAT RATIO",
+]);
+
+type NumericFilterOperator = "gte" | "gt" | "lt" | "lte";
+interface NumericReportFilter {
+  operator: NumericFilterOperator;
+  value: number;
+}
+
+const NUMERIC_FILTER_OPERATORS: Array<{ value: NumericFilterOperator; label: string }> = [
+  { value: "gte", label: "Greater than or equal to (≥)" },
+  { value: "gt", label: "Greater than (>)" },
+  { value: "lt", label: "Less than (<)" },
+  { value: "lte", label: "Less than or equal to (≤)" },
+];
+
+function IndianCottonReportFilter({
+  label,
+  options,
+  selectedValues,
+  onChange,
+}: {
+  label: string;
+  options: string[];
+  selectedValues: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const matchingOptions = options.filter((option) => option.toLowerCase().includes(search.toLowerCase()));
+  const visibleOptions = matchingOptions.slice(0, 100);
+
+  const toggleOption = (option: string) => {
+    onChange(
+      selectedValues.includes(option)
+        ? selectedValues.filter((value) => value !== option)
+        : [...selectedValues, option],
+    );
+  };
+
+  return (
+    <div className="relative ml-1 inline-block align-middle">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-label={`Filter ${label}${selectedValues.length > 0 ? `, ${selectedValues.length} selected` : ""}`}
+        title={`Filter ${label}`}
+        onClick={() => setIsOpen((open) => !open)}
+        className={`inline-flex items-center gap-1 rounded p-1 align-middle ${
+          selectedValues.length > 0 ? "text-red-700" : "text-gray-500"
+        } hover:bg-gray-200`}
+      >
+        <svg
+          aria-hidden="true"
+          className="h-4 w-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 5h16l-6.5 7.5v5l-3 1.5v-6.5L4 5z" />
+        </svg>
+        {selectedValues.length > 0 && (
+          <span className="text-[10px] font-bold">{selectedValues.length}</span>
+        )}
+      </button>
+      {isOpen && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-3 text-left shadow-xl">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-gray-700">{label}</span>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              disabled={selectedValues.length === 0}
+              className="text-xs font-medium text-red-700 disabled:text-gray-400"
+            >
+              Clear
+            </button>
+          </div>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={`Search ${label}`}
+            aria-label={`Search ${label} filter options`}
+            className="mt-2 w-full rounded border border-gray-300 px-2 py-1.5 text-xs font-normal"
+          />
+          <div className="mt-2 max-h-56 overflow-y-auto">
+            {visibleOptions.map((option) => (
+              <label key={option} className="flex cursor-pointer items-start gap-2 py-1 text-xs font-normal text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={selectedValues.includes(option)}
+                  onChange={() => toggleOption(option)}
+                  className="mt-0.5 rounded border-gray-300 text-red-700 focus:ring-red-600"
+                />
+                <span className="break-all">{option}</span>
+              </label>
+            ))}
+            {matchingOptions.length === 0 && (
+              <p className="py-2 text-xs font-normal text-gray-500">No matching values.</p>
+            )}
+            {matchingOptions.length > visibleOptions.length && (
+              <p className="py-2 text-xs font-normal text-gray-500">Search to narrow the list of values.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IndianCottonNumericReportFilter({
+  label,
+  selectedFilter,
+  onApply,
+  onClear,
+}: {
+  label: string;
+  selectedFilter?: NumericReportFilter;
+  onApply: (filter: NumericReportFilter) => void;
+  onClear: () => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [operator, setOperator] = useState<NumericFilterOperator>(selectedFilter?.operator || "gte");
+  const [value, setValue] = useState(selectedFilter ? String(selectedFilter.value) : "");
+  const parsedValue = Number(value);
+  const canApply = value.trim() !== "" && Number.isFinite(parsedValue);
+
+  const clearFilter = () => {
+    setValue("");
+    setOperator("gte");
+    onClear();
+  };
+
+  return (
+    <div className="relative ml-1 inline-block align-middle">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-label={`Numeric filter ${label}${selectedFilter ? `: ${selectedFilter.operator} ${selectedFilter.value}` : ""}`}
+        title={`Numeric filter ${label}`}
+        onClick={() => setIsOpen((open) => !open)}
+        className={`inline-flex items-center gap-1 rounded p-1 ${
+          selectedFilter ? "text-red-700" : "text-gray-500"
+        } hover:bg-gray-200`}
+      >
+        <svg
+          aria-hidden="true"
+          className="h-4 w-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 5h16l-6.5 7.5v5l-3 1.5v-6.5L4 5z" />
+        </svg>
+      </button>
+      {isOpen && (
+        <div className="absolute left-0 top-full z-30 mt-2 w-72 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-xl">
+          <div className="text-sm font-semibold text-gray-800">Filter {label}</div>
+          <p className="mt-1 text-xs text-gray-500">Choose a comparison and enter a number.</p>
+          <select
+            value={operator}
+            onChange={(event) => setOperator(event.target.value as NumericFilterOperator)}
+            aria-label={`Comparison for ${label}`}
+            className="mt-3 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-normal text-gray-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100"
+          >
+            {NUMERIC_FILTER_OPERATORS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <input
+            type="number"
+            step="any"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            aria-label={`Comparison value for ${label}`}
+            placeholder="Enter value"
+            className="mt-2 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal text-gray-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100"
+          />
+          <div className="mt-4 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={clearFilter}
+              disabled={!selectedFilter && value === ""}
+              className="rounded px-2 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-400"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onApply({ operator, value: parsedValue });
+                setIsOpen(false);
+              }}
+              disabled={!canApply}
+              className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Apply
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const EMPTY_SUMMARY: IndianCottonSummary = {
   totalRows: 0,
   pendingResults: 0,
@@ -58,9 +320,11 @@ export default function IndianCottonManagement({
 }: {
   onBack: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<"dashboard" | "report">("dashboard");
   const [showUploadChoice, setShowUploadChoice] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showArrivalUploadModal, setShowArrivalUploadModal] = useState(false);
+  const [showHviImportModal, setShowHviImportModal] = useState(false);
   const [syncingArrivals, setSyncingArrivals] = useState(false);
   const [arrivalSyncError, setArrivalSyncError] = useState("");
   const [arrivalSyncResult, setArrivalSyncResult] = useState<ArrivalSyncResult | null>(null);
@@ -77,6 +341,26 @@ export default function IndianCottonManagement({
   const [samplingSummary, setSamplingSummary] = useState<SamplingSummary>(EMPTY_SAMPLING_SUMMARY);
   const [loadingSamplingSummary, setLoadingSamplingSummary] = useState(true);
   const [samplingSummaryError, setSamplingSummaryError] = useState("");
+  const [reportRows, setReportRows] = useState<IndianCottonReportRow[]>([]);
+  const [reportColumns, setReportColumns] = useState<string[]>([]);
+  const [reportPage, setReportPage] = useState(1);
+  const [reportTotalRows, setReportTotalRows] = useState(0);
+  const [loadingReport, setLoadingReport] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const [reportFilters, setReportFilters] = useState<Record<string, string[]>>({});
+  const [reportNumericFilters, setReportNumericFilters] = useState<Record<string, NumericReportFilter>>({});
+  const [reportFilterResetKey, setReportFilterResetKey] = useState(0);
+  const [reportFilterOptions, setReportFilterOptions] = useState<Record<string, string[]>>({});
+  const [loadingReportFilterOptions, setLoadingReportFilterOptions] = useState(false);
+  const [reportFilterOptionsLoaded, setReportFilterOptionsLoaded] = useState(false);
+  const [reportFilterOptionsError, setReportFilterOptionsError] = useState("");
+  const [downloadingReport, setDownloadingReport] = useState(false);
+  const [downloadReportError, setDownloadReportError] = useState("");
+  const [parameterSummary, setParameterSummary] = useState<Record<string, IndianCottonParameterStat>>({});
+  const [parameterSummaryColumns, setParameterSummaryColumns] = useState<string[]>([]);
+  const [loadingParameterSummary, setLoadingParameterSummary] = useState(false);
+  const [parameterSummaryError, setParameterSummaryError] = useState("");
+  const reportPageSize = 100;
 
   const fetchSummary = useCallback(async () => {
     setLoadingSummary(true);
@@ -116,6 +400,125 @@ export default function IndianCottonManagement({
     }
   }, []);
 
+  const fetchReport = useCallback(async () => {
+    setLoadingReport(true);
+    setReportError("");
+
+    try {
+      const query = new URLSearchParams({
+        page: String(reportPage),
+        pageSize: String(reportPageSize),
+        filters: JSON.stringify(reportFilters),
+        numericFilters: JSON.stringify(reportNumericFilters),
+      });
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load Indian cotton results.");
+      }
+      setReportRows(result.data);
+      setReportColumns(result.columns);
+      setReportTotalRows(result.totalRows);
+    } catch (error) {
+      console.error("Failed to fetch Indian cotton report:", error);
+      setReportError(error instanceof Error ? error.message : "Failed to load Indian cotton results.");
+    } finally {
+      setLoadingReport(false);
+    }
+  }, [reportFilters, reportNumericFilters, reportPage]);
+
+  const fetchReportFilterOptions = useCallback(async () => {
+    setLoadingReportFilterOptions(true);
+    setReportFilterOptionsError("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report/filters`);
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load report filter options.");
+      }
+      setReportFilterOptions(result.data);
+    } catch (error) {
+      console.error("Failed to fetch Indian cotton report filter options:", error);
+      setReportFilterOptionsError(error instanceof Error ? error.message : "Failed to load report filter options.");
+    } finally {
+      setLoadingReportFilterOptions(false);
+      setReportFilterOptionsLoaded(true);
+    }
+  }, []);
+
+  const fetchParameterSummary = useCallback(async () => {
+    setLoadingParameterSummary(true);
+    setParameterSummaryError("");
+    try {
+      const query = new URLSearchParams({
+        filters: JSON.stringify(reportFilters),
+        numericFilters: JSON.stringify(reportNumericFilters),
+      });
+      const response = await fetch(
+        `${API_BASE_URL}/api/indian-cotton-results/report/parameter-summary?${query.toString()}`,
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load parameter summary.");
+      }
+      setParameterSummary(result.data);
+      setParameterSummaryColumns(result.columns);
+    } catch (error) {
+      console.error("Failed to fetch Indian cotton parameter summary:", error);
+      setParameterSummaryError(error instanceof Error ? error.message : "Failed to load parameter summary.");
+    } finally {
+      setLoadingParameterSummary(false);
+    }
+  }, [reportFilters, reportNumericFilters]);
+
+  const downloadFilteredReport = useCallback(async () => {
+    setDownloadingReport(true);
+    setDownloadReportError("");
+    try {
+      const exportPageSize = 250;
+      const fetchPage = async (page: number) => {
+        const query = new URLSearchParams({
+          page: String(page),
+          pageSize: String(exportPageSize),
+          filters: JSON.stringify(reportFilters),
+          numericFilters: JSON.stringify(reportNumericFilters),
+        });
+        const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          throw new Error(result.error || "Failed to fetch filtered report data.");
+        }
+        return result;
+      };
+
+      const firstPage = await fetchPage(1);
+      const maxExcelRows = 1_048_575;
+      if (firstPage.totalRows > maxExcelRows) {
+        throw new Error(`The filtered report exceeds Excel's ${maxExcelRows.toLocaleString()}-row limit.`);
+      }
+
+      const rows: IndianCottonReportRow[] = [...firstPage.data];
+      const totalPages = Math.ceil(firstPage.totalRows / exportPageSize);
+      for (let page = 2; page <= totalPages; page += 1) {
+        const result = await fetchPage(page);
+        rows.push(...result.data);
+      }
+
+      const exportRows = rows.map((row, index) => ({ "Index No.": index + 1, ...row }));
+      const worksheet = XLSX.utils.json_to_sheet(exportRows, {
+        header: ["Index No.", ...firstPage.columns],
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Indian Cotton Results");
+      XLSX.writeFile(workbook, `indian_cotton_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (error) {
+      console.error("Failed to download filtered Indian cotton report:", error);
+      setDownloadReportError(error instanceof Error ? error.message : "Failed to download filtered report.");
+    } finally {
+      setDownloadingReport(false);
+    }
+  }, [reportFilters, reportNumericFilters]);
+
   useEffect(() => {
     void fetchSummary();
   }, [fetchSummary]);
@@ -123,6 +526,20 @@ export default function IndianCottonManagement({
   useEffect(() => {
     void fetchSamplingSummary();
   }, [fetchSamplingSummary]);
+
+  useEffect(() => {
+    if (activeTab === "report") void fetchReport();
+  }, [activeTab, fetchReport]);
+
+  useEffect(() => {
+    if (activeTab === "report") void fetchParameterSummary();
+  }, [activeTab, fetchParameterSummary]);
+
+  useEffect(() => {
+    if (activeTab === "report" && !reportFilterOptionsLoaded && !loadingReportFilterOptions) {
+      void fetchReportFilterOptions();
+    }
+  }, [activeTab, fetchReportFilterOptions, loadingReportFilterOptions, reportFilterOptionsLoaded]);
 
   const syncArrivalToResults = async () => {
     setSyncingArrivals(true);
@@ -152,8 +569,40 @@ export default function IndianCottonManagement({
     }
   };
 
+  const hasReportFilters = Object.values(reportFilters).some((values) => values.length > 0)
+    || Object.keys(reportNumericFilters).length > 0;
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      <nav aria-label="Indian Cotton Management tabs" className="flex gap-3 border-b border-gray-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab("dashboard")}
+          aria-pressed={activeTab === "dashboard"}
+          className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            activeTab === "dashboard"
+              ? "border-red-700 text-red-700"
+              : "border-transparent text-gray-500 hover:border-red-200 hover:text-red-700"
+          }`}
+        >
+          Dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("report")}
+          aria-pressed={activeTab === "report"}
+          className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            activeTab === "report"
+              ? "border-red-700 text-red-700"
+              : "border-transparent text-gray-500 hover:border-red-200 hover:text-red-700"
+          }`}
+        >
+          Report
+        </button>
+      </nav>
+
+      {activeTab === "dashboard" ? (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
           <p className="text-sm font-semibold uppercase tracking-wide text-red-500">
@@ -441,6 +890,234 @@ export default function IndianCottonManagement({
           </div>
         )}
       </section>
+      </>
+      ) : (
+        <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-gray-800">Indian Cotton Results</h2>
+              <p className="mt-1 text-sm text-gray-500">
+                All result columns · {reportTotalRows.toLocaleString()} rows
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchReport()}
+                disabled={loadingReport}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loadingReport ? "Loading..." : "Refresh"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReportFilters({});
+                  setReportNumericFilters({});
+                  setReportPage(1);
+                  setReportFilterResetKey((key) => key + 1);
+                }}
+                disabled={!hasReportFilters}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Reset Filters
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadFilteredReport()}
+                disabled={downloadingReport || reportTotalRows === 0}
+                className="rounded-lg bg-green-700 px-3 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {downloadingReport ? "Preparing Excel..." : "Excel"}
+              </button>
+            </div>
+          </div>
+
+          {reportError && (
+            <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+              {reportError}
+            </p>
+          )}
+          {reportFilterOptionsError && (
+            <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+              {reportFilterOptionsError}
+            </p>
+          )}
+          {downloadReportError && (
+            <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+              {downloadReportError}
+            </p>
+          )}
+          {loadingReportFilterOptions && (
+            <p className="text-sm text-gray-500">Loading filter values...</p>
+          )}
+
+          <div className="max-h-[70vh] overflow-auto rounded-lg border border-gray-200">
+            <table className="min-w-max border-collapse text-left text-xs">
+              <thead className="sticky top-0 z-10 bg-gray-100 text-gray-700">
+                <tr>
+                  <th scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                    Index No.
+                  </th>
+                  {reportColumns.map((column) => {
+                    const filterDefinition = REPORT_FILTER_COLUMNS.find((item) => item.column === column);
+                    const hasNumericFilter = REPORT_NUMERIC_FILTER_COLUMNS.has(column);
+                    return (
+                      <th key={column} scope="col" className="relative whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                        {filterDefinition ? (
+                          <>
+                            <span>{filterDefinition.label}</span>
+                            <IndianCottonReportFilter
+                              label={filterDefinition.label}
+                              options={reportFilterOptions[column] || []}
+                              selectedValues={reportFilters[column] || []}
+                              onChange={(values) => {
+                                setReportPage(1);
+                                setReportFilters((current) => ({ ...current, [column]: values }));
+                              }}
+                            />
+                          </>
+                        ) : hasNumericFilter ? (
+                          <>
+                            <span>{column}</span>
+                            <IndianCottonNumericReportFilter
+                              key={`${column}-${reportFilterResetKey}`}
+                              label={column}
+                              selectedFilter={reportNumericFilters[column]}
+                              onApply={(filter) => {
+                                setReportPage(1);
+                                setReportNumericFilters((current) => ({ ...current, [column]: filter }));
+                              }}
+                              onClear={() => {
+                                setReportPage(1);
+                                setReportNumericFilters((current) => {
+                                  const next = { ...current };
+                                  delete next[column];
+                                  return next;
+                                });
+                              }}
+                            />
+                          </>
+                        ) : (
+                          column
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {reportRows.map((row, rowIndex) => (
+                  <tr key={`${String(row.BARGAINNO ?? "")}-${rowIndex}`} className="hover:bg-gray-50">
+                    <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
+                      {(reportPage - 1) * reportPageSize + rowIndex + 1}
+                    </td>
+                    {reportColumns.map((column) => {
+                      const value = row[column];
+                      return (
+                        <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
+                          {value === null || value === undefined || value === "" ? "—" : String(value)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                {!loadingReport && !reportError && reportRows.length === 0 && (
+                  <tr>
+                    <td colSpan={reportColumns.length + 1} className="px-4 py-8 text-center text-sm text-gray-500">
+                      No Indian cotton results found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            {loadingReport && (
+              <p className="px-4 py-8 text-center text-sm text-gray-500">Loading Indian cotton results...</p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span className="text-gray-500">
+              {reportTotalRows === 0
+                ? "No rows"
+                : `Showing ${(reportPage - 1) * reportPageSize + 1}-${Math.min(reportPage * reportPageSize, reportTotalRows)} of ${reportTotalRows.toLocaleString()}`}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setReportPage((page) => Math.max(1, page - 1))}
+                disabled={reportPage === 1 || loadingReport}
+                className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportPage((page) => page + 1)}
+                disabled={reportPage * reportPageSize >= reportTotalRows || loadingReport}
+                className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+
+          <section className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-gray-800">Filtered Parameter Summary</h3>
+                <p className="mt-1 text-xs text-gray-500">Statistics are calculated across all matching rows.</p>
+              </div>
+              {loadingParameterSummary && (
+                <span className="text-xs font-medium text-gray-500">Calculating...</span>
+              )}
+            </div>
+            {parameterSummaryError && (
+              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                {parameterSummaryError}
+              </p>
+            )}
+            <div className="overflow-auto rounded-lg border border-gray-200 bg-white">
+              <table className="min-w-max border-collapse text-left text-xs">
+                <thead className="bg-gray-100 text-gray-700">
+                  <tr>
+                    <th scope="col" className="sticky left-0 border-b border-r border-gray-200 bg-gray-100 px-3 py-2 font-semibold">
+                      Statistic
+                    </th>
+                    {parameterSummaryColumns.map((column) => (
+                      <th key={column} scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                        {column}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {([
+                    { key: "average", label: "Average", className: "bg-sky-50 text-sky-900" },
+                    { key: "min", label: "Min", className: "bg-emerald-50 text-emerald-900" },
+                    { key: "max", label: "Max", className: "bg-orange-50 text-orange-900" },
+                    { key: "range", label: "Range", className: "bg-red-100 font-extrabold text-red-900" },
+                  ] as const).map((summaryRow) => (
+                    <tr key={summaryRow.key} className={summaryRow.className}>
+                      <th scope="row" className={`sticky left-0 whitespace-nowrap border-r border-gray-200 px-3 py-2 text-left ${summaryRow.className}`}>
+                        {summaryRow.label}
+                      </th>
+                      {parameterSummaryColumns.map((column) => {
+                        const value = parameterSummary[column]?.[summaryRow.key];
+                        return (
+                          <td key={column} className="whitespace-nowrap border-r border-gray-200 px-3 py-2">
+                            {value === null || value === undefined ? "—" : value.toFixed(2)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      )}
 
       {showUploadChoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
@@ -482,7 +1159,17 @@ export default function IndianCottonManagement({
                 }}
                 className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
               >
-                Results
+                Avg Results
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUploadChoice(false);
+                  setShowHviImportModal(true);
+                }}
+                className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
+              >
+                HVI Import
               </button>
             </div>
           </div>
@@ -536,6 +1223,12 @@ export default function IndianCottonManagement({
             void fetchSummary();
             void fetchSamplingSummary();
           }}
+        />
+      )}
+      {showHviImportModal && (
+        <IndianCottonHviImportModal
+          onClose={() => setShowHviImportModal(false)}
+          onUploadSuccess={() => void fetchSummary()}
         />
       )}
       {showUploadModal && (
