@@ -14,10 +14,12 @@ interface SamplingCategoryFilter {
 
 export default function IndianCottonSamplingModal({
   categoryFilter,
+  mode,
   onClose,
   onMarked,
 }: {
   categoryFilter: SamplingCategoryFilter | null;
+  mode: "pending" | "completed";
   onClose: () => void;
   onMarked: () => void;
 }) {
@@ -32,10 +34,10 @@ export default function IndianCottonSamplingModal({
     setError("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/pending`);
+      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/${mode}`);
       const result = await response.json();
       if (!response.ok || !result.success) {
-        throw new Error(result.error || "Failed to load pending sampling bargains.");
+        throw new Error(result.error || `Failed to load ${mode} sampling bargains.`);
       }
       const pendingBargains: PendingSamplingBargain[] = result.data;
       setBargains(
@@ -49,11 +51,11 @@ export default function IndianCottonSamplingModal({
       );
     } catch (loadError) {
       console.error("Failed to load pending sampling bargains:", loadError);
-      setError(loadError instanceof Error ? loadError.message : "Failed to load pending sampling bargains.");
+      setError(loadError instanceof Error ? loadError.message : `Failed to load ${mode} sampling bargains.`);
     } finally {
       setLoading(false);
     }
-  }, [categoryFilter]);
+  }, [categoryFilter, mode]);
 
   useEffect(() => {
     void loadBargains();
@@ -91,17 +93,18 @@ export default function IndianCottonSamplingModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-labelledby="pending-sampling-title"
+        aria-labelledby="sampling-list-title"
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50 p-5">
           <div>
-            <h3 id="pending-sampling-title" className="text-xl font-bold text-gray-800">
-              {categoryFilter
-                ? `Pending Sampling: ${categoryFilter.category} (${categoryFilter.categoryType})`
-                : "Pending Sampling"}
+            <h3 id="sampling-list-title" className="text-xl font-bold text-gray-800">
+              {mode === "completed" ? "Completed Sampling" : "Pending Sampling"}
+              {categoryFilter ? `: ${categoryFilter.category} (${categoryFilter.categoryType})` : ""}
             </h3>
-            <p className="mt-1 text-xs text-gray-500">Tick a bargain to record that sampling is complete.</p>
+            <p className="mt-1 text-xs text-gray-500">
+              {mode === "completed" ? "Bargains marked as sampled." : "Tick a bargain to record that sampling is complete."}
+            </p>
           </div>
           <button
             type="button"
@@ -135,7 +138,9 @@ export default function IndianCottonSamplingModal({
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">BARGAINNO</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category Type</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700">Sampled</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700">
+                    {mode === "completed" ? "Status" : "Sampled"}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -150,14 +155,18 @@ export default function IndianCottonSamplingModal({
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.category}</td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.categoryType}</td>
                       <td className="border-b border-gray-100 px-3 py-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSaving}
-                          onChange={() => void markSampled(bargain.bargainNo)}
-                          disabled={markingBargainNo !== null}
-                          aria-label={`Mark BARGAINNO ${bargain.bargainNo} as sampled`}
-                          className="h-5 w-5 cursor-pointer accent-green-600 disabled:cursor-wait"
-                        />
+                        {mode === "completed" ? (
+                          <span className="font-semibold text-green-700">Done</span>
+                        ) : (
+                          <input
+                            type="checkbox"
+                            checked={isSaving}
+                            onChange={() => void markSampled(bargain.bargainNo)}
+                            disabled={markingBargainNo !== null}
+                            aria-label={`Mark BARGAINNO ${bargain.bargainNo} as sampled`}
+                            className="h-5 w-5 cursor-pointer accent-green-600 disabled:cursor-wait"
+                          />
+                        )}
                       </td>
                     </tr>
                   );
@@ -165,7 +174,9 @@ export default function IndianCottonSamplingModal({
               </tbody>
             </table>
           ) : (
-            <p className="py-8 text-center text-sm text-gray-500">No pending sampling bargains.</p>
+            <p className="py-8 text-center text-sm text-gray-500">
+              No {mode === "completed" ? "completed" : "pending"} sampling bargains.
+            </p>
           )}
         </div>
 

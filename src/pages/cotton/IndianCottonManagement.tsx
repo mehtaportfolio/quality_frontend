@@ -7,6 +7,9 @@ import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
 import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCottonPendingModal";
 import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal";
 import IndianCottonSamplingModal from "./IndianCottonSamplingModal";
+import IndianCottonBargainLookupModal from "./IndianCottonBargainLookupModal";
+import IndianCottonTrendReport from "./IndianCottonTrendReport";
+import IndianCottonTracker from "./IndianCottonTracker";
 
 interface IndianCottonSummary {
   totalRows: number;
@@ -25,6 +28,7 @@ interface ArrivalSyncResult {
 
 interface SamplingSummary {
   totalPending: number;
+  totalCompleted: number;
   categories: SamplingCategory[];
 }
 
@@ -305,6 +309,7 @@ const EMPTY_SUMMARY: IndianCottonSummary = {
 
 const EMPTY_SAMPLING_SUMMARY: SamplingSummary = {
   totalPending: 0,
+  totalCompleted: 0,
   categories: [],
 };
 
@@ -320,7 +325,7 @@ export default function IndianCottonManagement({
 }: {
   onBack: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"dashboard" | "report">("dashboard");
+  const [activeTab, setActiveTab] = useState<"dashboard" | "report" | "longTermReport">("dashboard");
   const [showUploadChoice, setShowUploadChoice] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showArrivalUploadModal, setShowArrivalUploadModal] = useState(false);
@@ -334,6 +339,7 @@ export default function IndianCottonManagement({
   const [activeStatus, setActiveStatus] = useState<IndianCottonStatusKey | null>(null);
   const [showParameterUpdate, setShowParameterUpdate] = useState(false);
   const [showSamplingModal, setShowSamplingModal] = useState(false);
+  const [samplingModalMode, setSamplingModalMode] = useState<"pending" | "completed">("pending");
   const [samplingCategoryFilter, setSamplingCategoryFilter] = useState<SamplingCategory | null>(null);
   const [categoryExpanded, setCategoryExpanded] = useState(true);
   const [statusExpanded, setStatusExpanded] = useState(false);
@@ -341,9 +347,13 @@ export default function IndianCottonManagement({
   const [samplingSummary, setSamplingSummary] = useState<SamplingSummary>(EMPTY_SAMPLING_SUMMARY);
   const [loadingSamplingSummary, setLoadingSamplingSummary] = useState(true);
   const [samplingSummaryError, setSamplingSummaryError] = useState("");
+  const [downloadingSamplingTable, setDownloadingSamplingTable] = useState(false);
+  const [samplingDownloadError, setSamplingDownloadError] = useState("");
   const [reportRows, setReportRows] = useState<IndianCottonReportRow[]>([]);
   const [reportColumns, setReportColumns] = useState<string[]>([]);
   const [reportPage, setReportPage] = useState(1);
+  const [reportSortBy, setReportSortBy] = useState<string | null>(null);
+  const [reportSortDirection, setReportSortDirection] = useState<"asc" | "desc">("asc");
   const [reportTotalRows, setReportTotalRows] = useState(0);
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState("");
@@ -358,8 +368,19 @@ export default function IndianCottonManagement({
   const [downloadReportError, setDownloadReportError] = useState("");
   const [parameterSummary, setParameterSummary] = useState<Record<string, IndianCottonParameterStat>>({});
   const [parameterSummaryColumns, setParameterSummaryColumns] = useState<string[]>([]);
+  const [reportTotals, setReportTotals] = useState({ totalLots: 0, totalBales: 0 });
   const [loadingParameterSummary, setLoadingParameterSummary] = useState(false);
   const [parameterSummaryError, setParameterSummaryError] = useState("");
+  const [downloadingTestingHistory, setDownloadingTestingHistory] = useState(false);
+  const [testingHistoryError, setTestingHistoryError] = useState("");
+  const [showTestingHistoryMonthPicker, setShowTestingHistoryMonthPicker] = useState(false);
+  const [showBargainLookupModal, setShowBargainLookupModal] = useState(false);
+  const [showTrendReport, setShowTrendReport] = useState(false);
+  const [showCottonTracker, setShowCottonTracker] = useState(false);
+  const [testingHistoryMonth, setTestingHistoryMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  });
   const reportPageSize = 100;
 
   const fetchSummary = useCallback(async () => {
@@ -400,6 +421,83 @@ export default function IndianCottonManagement({
     }
   }, []);
 
+  const downloadSamplingTable = useCallback(async () => {
+    setDownloadingSamplingTable(true);
+    setSamplingDownloadError("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/pending`);
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load the sampling table.");
+      }
+
+      const rows = result.data.map(
+        (bargain: { bargainNo: string; category: string; categoryType: string }, index: number) => ({
+          Index: index + 1,
+          BARGAINNO: bargain.bargainNo,
+          Category: bargain.category,
+          "Category Type": bargain.categoryType,
+          Sampled: "No",
+        }),
+      );
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: ["Index", "BARGAINNO", "Category", "Category Type", "Sampled"],
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Sampling");
+      XLSX.writeFile(workbook, `indian_cotton_sampling_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (error) {
+      console.error("Failed to download Indian cotton sampling table:", error);
+      setSamplingDownloadError(
+        error instanceof Error ? error.message : "Failed to download the sampling table.",
+      );
+    } finally {
+      setDownloadingSamplingTable(false);
+    }
+  }, []);
+
+  const downloadTestingHistory = useCallback(async (month: string) => {
+    setDownloadingTestingHistory(true);
+    setTestingHistoryError("");
+    try {
+      const query = new URLSearchParams({ month });
+      const response = await fetch(
+        `${API_BASE_URL}/api/indian-cotton-results/testing-history?${query.toString()}`,
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load testing history.");
+      }
+
+      const rows = result.data.map(
+        (item: {
+          date: string;
+          arrivalLots: number;
+          testedLots: number;
+        }) => ({
+          Date: item.date,
+          "Lots as per Arrival": item.arrivalLots,
+          "Lots Tested": item.testedLots,
+        }),
+      );
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: ["Date", "Lots as per Arrival", "Lots Tested"],
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Testing History");
+      XLSX.writeFile(workbook, `indian_cotton_testing_history_${month}.xlsx`);
+      return true;
+    } catch (error) {
+      console.error("Failed to download Indian cotton testing history:", error);
+      setTestingHistoryError(
+        error instanceof Error ? error.message : "Failed to download testing history.",
+      );
+      return false;
+    } finally {
+      setDownloadingTestingHistory(false);
+    }
+  }, []);
+
   const fetchReport = useCallback(async () => {
     setLoadingReport(true);
     setReportError("");
@@ -411,6 +509,10 @@ export default function IndianCottonManagement({
         filters: JSON.stringify(reportFilters),
         numericFilters: JSON.stringify(reportNumericFilters),
       });
+      if (reportSortBy) {
+        query.set("sortBy", reportSortBy);
+        query.set("sortDirection", reportSortDirection);
+      }
       const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
       const result = await response.json();
       if (!response.ok || !result.success) {
@@ -425,7 +527,17 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingReport(false);
     }
-  }, [reportFilters, reportNumericFilters, reportPage]);
+  }, [reportFilters, reportNumericFilters, reportPage, reportSortBy, reportSortDirection]);
+
+  const sortReportByColumn = (column: string) => {
+    setReportPage(1);
+    if (reportSortBy === column) {
+      setReportSortDirection((direction) => direction === "asc" ? "desc" : "asc");
+    } else {
+      setReportSortBy(column);
+      setReportSortDirection("asc");
+    }
+  };
 
   const fetchReportFilterOptions = useCallback(async () => {
     setLoadingReportFilterOptions(true);
@@ -463,6 +575,7 @@ export default function IndianCottonManagement({
       }
       setParameterSummary(result.data);
       setParameterSummaryColumns(result.columns);
+      setReportTotals({ totalLots: result.totalLots, totalBales: result.totalBales });
     } catch (error) {
       console.error("Failed to fetch Indian cotton parameter summary:", error);
       setParameterSummaryError(error instanceof Error ? error.message : "Failed to load parameter summary.");
@@ -598,6 +711,18 @@ export default function IndianCottonManagement({
           }`}
         >
           Report
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("longTermReport")}
+          aria-pressed={activeTab === "longTermReport"}
+          className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            activeTab === "longTermReport"
+              ? "border-red-700 text-red-700"
+              : "border-transparent text-gray-500 hover:border-red-200 hover:text-red-700"
+          }`}
+        >
+          Long Term Report
         </button>
       </nav>
 
@@ -849,6 +974,7 @@ export default function IndianCottonManagement({
                   type="button"
                   onClick={() => {
                     setSamplingCategoryFilter(null);
+                    setSamplingModalMode("pending");
                     setShowSamplingModal(true);
                   }}
                   className="mb-4 flex w-full flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3 text-left focus:outline-none focus:ring-2 focus:ring-red-300"
@@ -860,14 +986,71 @@ export default function IndianCottonManagement({
                 </button>
                 {loadingSamplingSummary ? (
                   <p className="py-4 text-center text-sm text-gray-500">Loading category counts...</p>
-                ) : samplingSummary.categories.length > 0 ? (
+                ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSamplingCategoryFilter(null);
+                        setSamplingModalMode("completed");
+                        setShowSamplingModal(true);
+                      }}
+                      className="flex min-h-24 items-center justify-between gap-3 rounded-lg border border-green-100 bg-green-50 px-4 py-3 text-left transition hover:border-green-200 hover:bg-green-100 focus:outline-none focus:ring-2 focus:ring-green-300"
+                    >
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wide text-green-700">Completed Sampling</p>
+                        <p className="mt-1 text-sm font-semibold text-gray-700">
+                          {samplingSummary.totalCompleted.toLocaleString()} bargains sampled
+                        </p>
+                      </div>
+                      <svg
+                        aria-hidden="true"
+                        className="h-6 w-6 shrink-0 text-green-700"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="m5 12 4 4L19 6" />
+                        <circle cx="12" cy="12" r="10" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void downloadSamplingTable()}
+                      disabled={downloadingSamplingTable}
+                      className="flex min-h-24 items-center justify-between gap-3 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-left transition hover:border-red-200 hover:bg-red-100 disabled:cursor-wait disabled:opacity-60"
+                    >
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wide text-red-700">Sampling Table</p>
+                        <p className="mt-1 text-sm font-semibold text-gray-700">
+                          {downloadingSamplingTable ? "Preparing Excel..." : "Download pending list"}
+                        </p>
+                      </div>
+                      <svg
+                        aria-hidden="true"
+                        className="h-6 w-6 shrink-0 text-red-700"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <path d="m7 10 5 5 5-5" />
+                        <path d="M12 15V3" />
+                      </svg>
+                    </button>
                     {samplingSummary.categories.map((item) => (
                       <button
                         type="button"
                         key={`${item.category}\u0000${item.categoryType}`}
                         onClick={() => {
                           setSamplingCategoryFilter(item);
+                          setSamplingModalMode("pending");
                           setShowSamplingModal(true);
                         }}
                         className="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3 text-left transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-300"
@@ -881,9 +1064,15 @@ export default function IndianCottonManagement({
                         </span>
                       </button>
                     ))}
+                    {samplingSummary.categories.length === 0 && (
+                      <p className="py-4 text-sm text-gray-500">No pending sampling bargains.</p>
+                    )}
                   </div>
-                ) : (
-                  <p className="py-4 text-center text-sm text-gray-500">No pending sampling bargains.</p>
+                )}
+                {samplingDownloadError && (
+                  <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                    {samplingDownloadError}
+                  </p>
                 )}
               </div>
             )}
@@ -891,7 +1080,7 @@ export default function IndianCottonManagement({
         )}
       </section>
       </>
-      ) : (
+      ) : activeTab === "report" ? (
         <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -963,10 +1152,26 @@ export default function IndianCottonManagement({
                     const filterDefinition = REPORT_FILTER_COLUMNS.find((item) => item.column === column);
                     const hasNumericFilter = REPORT_NUMERIC_FILTER_COLUMNS.has(column);
                     return (
-                      <th key={column} scope="col" className="relative whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
-                        {filterDefinition ? (
-                          <>
-                            <span>{filterDefinition.label}</span>
+                      <th
+                        key={column}
+                        scope="col"
+                        aria-sort={reportSortBy === column
+                          ? (reportSortDirection === "asc" ? "ascending" : "descending")
+                          : "none"}
+                        className="relative whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold"
+                      >
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => sortReportByColumn(column)}
+                            className="inline-flex items-center gap-1 text-left hover:text-red-700 focus:outline-none focus:ring-2 focus:ring-red-300"
+                          >
+                            {filterDefinition?.label ?? column}
+                            <span aria-hidden="true" className="text-gray-500">
+                              {reportSortBy === column ? (reportSortDirection === "asc" ? "↑" : "↓") : "↕"}
+                            </span>
+                          </button>
+                          {filterDefinition ? (
                             <IndianCottonReportFilter
                               label={filterDefinition.label}
                               options={reportFilterOptions[column] || []}
@@ -976,10 +1181,7 @@ export default function IndianCottonManagement({
                                 setReportFilters((current) => ({ ...current, [column]: values }));
                               }}
                             />
-                          </>
-                        ) : hasNumericFilter ? (
-                          <>
-                            <span>{column}</span>
+                          ) : hasNumericFilter ? (
                             <IndianCottonNumericReportFilter
                               key={`${column}-${reportFilterResetKey}`}
                               label={column}
@@ -997,10 +1199,8 @@ export default function IndianCottonManagement({
                                 });
                               }}
                             />
-                          </>
-                        ) : (
-                          column
-                        )}
+                          ) : null}
+                        </div>
                       </th>
                     );
                   })}
@@ -1084,6 +1284,12 @@ export default function IndianCottonManagement({
                     <th scope="col" className="sticky left-0 border-b border-r border-gray-200 bg-gray-100 px-3 py-2 font-semibold">
                       Statistic
                     </th>
+                    <th scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                      Total No. of Lots
+                    </th>
+                    <th scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                      Total Bales
+                    </th>
                     {parameterSummaryColumns.map((column) => (
                       <th key={column} scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
                         {column}
@@ -1102,6 +1308,16 @@ export default function IndianCottonManagement({
                       <th scope="row" className={`sticky left-0 whitespace-nowrap border-r border-gray-200 px-3 py-2 text-left ${summaryRow.className}`}>
                         {summaryRow.label}
                       </th>
+                      {summaryRow.key === "average" && (
+                        <>
+                          <td rowSpan={4} className="whitespace-nowrap border-r border-gray-200 bg-white px-3 py-2 text-center align-middle font-bold text-gray-800">
+                            {reportTotals.totalLots.toLocaleString()}
+                          </td>
+                          <td rowSpan={4} className="whitespace-nowrap border-r border-gray-200 bg-white px-3 py-2 text-center align-middle font-bold text-gray-800">
+                            {reportTotals.totalBales.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                          </td>
+                        </>
+                      )}
                       {parameterSummaryColumns.map((column) => {
                         const value = parameterSummary[column]?.[summaryRow.key];
                         return (
@@ -1117,6 +1333,124 @@ export default function IndianCottonManagement({
             </div>
           </section>
         </section>
+      ) : (
+        showTrendReport ? (
+          <IndianCottonTrendReport onBack={() => setShowTrendReport(false)} />
+        ) : showCottonTracker ? (
+          <IndianCottonTracker onBack={() => setShowCottonTracker(false)} />
+        ) : (
+        <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+          <div>
+            <h2 className="text-xl font-bold text-gray-800">Long Term Report</h2>
+            <p className="mt-1 text-sm text-gray-500">Historical arrivals and testing activity.</p>
+          </div>
+          <div className="grid max-w-5xl grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => {
+                setTestingHistoryError("");
+                setShowTestingHistoryMonthPicker(true);
+              }}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-red-100 bg-red-50 p-5 text-left transition hover:border-red-200 hover:bg-red-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-red-700">Testing History</p>
+                <p className="mt-1 text-sm text-gray-600">
+                  Download date-wise arrival and tested lot counts
+                </p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-red-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M12 15V3" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBargainLookupModal(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-blue-100 bg-blue-50 p-5 text-left transition hover:border-blue-200 hover:bg-blue-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-blue-700">Bargain No</p>
+                <p className="mt-1 text-sm text-gray-600">Find, view, edit, or delete bargain details</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-blue-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-4-4M8 11h6M11 8v6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTrendReport(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-purple-100 bg-purple-50 p-5 text-left transition hover:border-purple-200 hover:bg-purple-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-purple-700">Trend Report</p>
+                <p className="mt-1 text-sm text-gray-600">Filter lots and choose visible parameter groups</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-purple-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 3v18h18" />
+                <path d="m7 14 4-4 4 4 6-7" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCottonTracker(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-teal-100 bg-teal-50 p-5 text-left transition hover:border-teal-200 hover:bg-teal-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-teal-700">Cotton Tracker</p>
+                <p className="mt-1 text-sm text-gray-600">View daily arrival Original Stock by category</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-teal-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 3v18h18" />
+                <path d="M7 14h3v4H7zM11 9h3v9h-3zM15 5h3v13h-3z" />
+              </svg>
+            </button>
+          </div>
+          {testingHistoryError && (
+            <p role="alert" className="max-w-sm rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+              {testingHistoryError}
+            </p>
+          )}
+        </section>
+        )
       )}
 
       {showUploadChoice && (
@@ -1253,8 +1587,70 @@ export default function IndianCottonManagement({
       {showSamplingModal && (
         <IndianCottonSamplingModal
           categoryFilter={samplingCategoryFilter}
+          mode={samplingModalMode}
           onClose={() => setShowSamplingModal(false)}
           onMarked={() => void fetchSamplingSummary()}
+        />
+      )}
+      {showTestingHistoryMonthPicker && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="testing-history-month-title"
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="border-b border-gray-100 bg-gray-50 p-5">
+              <h3 id="testing-history-month-title" className="text-lg font-bold text-gray-800">
+                Download Testing History
+              </h3>
+              <p className="mt-1 text-sm text-gray-500">Choose the month and year for the Excel report.</p>
+            </div>
+            <div className="p-5">
+              <label htmlFor="testing-history-month" className="block text-sm font-semibold text-gray-700">
+                Month and year
+              </label>
+              <input
+                id="testing-history-month"
+                type="month"
+                value={testingHistoryMonth}
+                onChange={(event) => setTestingHistoryMonth(event.target.value)}
+                className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100"
+              />
+              {testingHistoryError && (
+                <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {testingHistoryError}
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-100 bg-gray-50 p-4">
+              <button
+                type="button"
+                onClick={() => setShowTestingHistoryMonthPicker(false)}
+                disabled={downloadingTestingHistory}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const downloaded = await downloadTestingHistory(testingHistoryMonth);
+                  if (downloaded) setShowTestingHistoryMonthPicker(false);
+                }}
+                disabled={!testingHistoryMonth || downloadingTestingHistory}
+                className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {downloadingTestingHistory ? "Preparing Excel..." : "Download Excel"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showBargainLookupModal && (
+        <IndianCottonBargainLookupModal
+          onClose={() => setShowBargainLookupModal(false)}
+          onDeleted={() => void fetchSummary()}
         />
       )}
     </div>

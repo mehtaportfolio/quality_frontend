@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useState } from "react";
+import { API_BASE_URL } from "../../config";
+
+interface TrendReportRow {
+  firstColumn: string;
+  totalLots: number;
+  totalBales: number;
+  averages: Record<string, number | string | null>;
+}
+
+const REPORT_FILTERS = [
+  { column: "Category", label: "Category" },
+  { column: "Category Type", label: "Category Type" },
+  { column: "Arrival date", label: "Date of Arrival" },
+  { column: "STATION", label: "Station" },
+  { column: "Remark 2", label: "Remark 2" },
+] as const;
+
+const FIRST_COLUMN_OPTIONS = [
+  { value: "BARGAINNO", label: "Bargain No" },
+  { value: "categoryType", label: "Category & Category Type" },
+  { value: "STATION", label: "Station" },
+  { value: "Remark 2", label: "Remark 2" },
+  { value: "Godwn", label: "Godwn" },
+] as const;
+
+const PARAMETER_GROUPS = [
+  {
+    key: "hvi",
+    label: "HVI Data",
+    columns: ["LEN", "UNF", "SCI", "MIC", "MIC CV%", "STR", "ELG", "SFI", "Rd", "B", "CG"],
+  },
+  {
+    key: "trashMoisture",
+    label: "Trash & Moisture",
+    columns: ["TRASH%", "MC", "Probe Moisture"],
+  },
+  {
+    key: "afis",
+    label: "AFIS Data",
+    columns: [
+      "NEP CNT/G",
+      "NEP(UM)",
+      "SCN CNT/G",
+      "SCN(UM)",
+      "SFC(W)",
+      "UQL",
+      "L(N)",
+      "SFC(N)",
+      "FINE",
+      "IFC%",
+      "MAT RATIO",
+    ],
+  },
+] as const;
+
+const ALL_PARAMETER_COLUMNS: string[] = PARAMETER_GROUPS.flatMap((group) => group.columns);
+
+function MultiSelectDropdown({
+  label,
+  options,
+  selectedValues,
+  onChange,
+}: {
+  label: string;
+  options: string[];
+  selectedValues: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const matchingOptions = options.filter((option) => option.toLowerCase().includes(search.toLowerCase()));
+  const visibleOptions = matchingOptions.slice(0, 100);
+
+  const toggleOption = (option: string) => {
+    onChange(
+      selectedValues.includes(option)
+        ? selectedValues.filter((value) => value !== option)
+        : [...selectedValues, option],
+    );
+  };
+
+  return (
+    <div className="relative min-w-44">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+      >
+        <span className="truncate">{label}{selectedValues.length > 0 ? ` (${selectedValues.length})` : ""}</span>
+        <svg aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor">
+          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.09 1.032l-4.25 4.51a.75.75 0 0 1-1.09 0l-4.25-4.51a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-gray-700">{label}</p>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              disabled={selectedValues.length === 0}
+              className="text-xs font-medium text-red-700 disabled:text-gray-400"
+            >
+              Clear
+            </button>
+          </div>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={`Search ${label}`}
+            aria-label={`Search ${label} values`}
+            className="w-full rounded-lg border border-gray-300 px-2.5 py-2 text-xs"
+          />
+          <div className="mt-2 max-h-56 overflow-y-auto">
+            {visibleOptions.map((option) => (
+              <label key={option} className="flex cursor-pointer items-start gap-2 py-1.5 text-xs text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={selectedValues.includes(option)}
+                  onChange={() => toggleOption(option)}
+                  className="mt-0.5 rounded border-gray-300 text-red-700 focus:ring-red-600"
+                />
+                <span className="break-all">{option}</span>
+              </label>
+            ))}
+            {matchingOptions.length === 0 && <p className="py-2 text-xs text-gray-500">No matching values.</p>}
+            {matchingOptions.length > visibleOptions.length && (
+              <p className="py-2 text-xs text-gray-500">Search to narrow the list of values.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function IndianCottonTrendReport({ onBack }: { onBack: () => void }) {
+  const [filterOptions, setFilterOptions] = useState<Record<string, string[]>>({});
+  const [selectedFilters, setSelectedFilters] = useState<Record<string, string[]>>({});
+  const [selectedFirstColumn, setSelectedFirstColumn] = useState<string>("BARGAINNO");
+  const [selectedGroups, setSelectedGroups] = useState<string[]>(PARAMETER_GROUPS.map((group) => group.key));
+  const [selectedParameters, setSelectedParameters] = useState<string[]>(ALL_PARAMETER_COLUMNS);
+  const [sortBy, setSortBy] = useState<string | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const [rows, setRows] = useState<TrendReportRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalRows, setTotalRows] = useState(0);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [loadingRows, setLoadingRows] = useState(true);
+  const [optionsError, setOptionsError] = useState("");
+  const [rowsError, setRowsError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
+  const pageSize = 100;
+
+  const availableParameterColumns: string[] = PARAMETER_GROUPS
+    .filter((group) => selectedGroups.includes(group.key))
+    .flatMap((group) => group.columns);
+  const visibleColumns = availableParameterColumns.filter((column) => selectedParameters.includes(column));
+
+  const fetchFilterOptions = useCallback(async () => {
+    setLoadingOptions(true);
+    setOptionsError("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report/filters`);
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to load trend report filter values.");
+      }
+      setFilterOptions(result.data);
+    } catch (error) {
+      console.error("Failed to load Indian cotton trend report filters:", error);
+      setOptionsError(error instanceof Error ? error.message : "Failed to load trend report filter values.");
+    } finally {
+      setLoadingOptions(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchFilterOptions();
+  }, [fetchFilterOptions]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchRows = async () => {
+      setLoadingRows(true);
+      setRowsError("");
+      try {
+        const query = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+          filters: JSON.stringify(selectedFilters),
+          groupBy: selectedFirstColumn,
+        });
+        if (sortBy) {
+          query.set("sortBy", sortBy);
+          query.set("sortDirection", sortDirection);
+        }
+        const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/trend-report?${query.toString()}`);
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          throw new Error(result.error || "Failed to load trend report.");
+        }
+        if (active) {
+          setRows(result.data);
+          setTotalRows(result.totalRows);
+        }
+      } catch (error) {
+        console.error("Failed to load Indian cotton trend report:", error);
+        if (active) setRowsError(error instanceof Error ? error.message : "Failed to load trend report.");
+      } finally {
+        if (active) setLoadingRows(false);
+      }
+    };
+    void fetchRows();
+    return () => {
+      active = false;
+    };
+  }, [page, retryCount, selectedFilters, selectedFirstColumn, sortBy, sortDirection]);
+
+  const changeFilter = (column: string, values: string[]) => {
+    setPage(1);
+    setSelectedFilters((current) => ({ ...current, [column]: values }));
+  };
+
+  const changeGroups = (values: string[]) => {
+    const previousAvailableColumns: string[] = PARAMETER_GROUPS
+      .filter((group) => selectedGroups.includes(group.key))
+      .flatMap((group) => group.columns);
+    const nextAvailableColumns: string[] = PARAMETER_GROUPS
+      .filter((group) => values.includes(group.key))
+      .flatMap((group) => group.columns);
+
+    setSelectedGroups(values);
+    setSelectedParameters((current) => [
+      ...current.filter((column) => nextAvailableColumns.includes(column)),
+      ...nextAvailableColumns.filter((column) => !previousAvailableColumns.includes(column)),
+    ]);
+  };
+
+  const firstColumnLabel = FIRST_COLUMN_OPTIONS.find((option) => option.value === selectedFirstColumn)?.label ?? selectedFirstColumn;
+  const tableColumns = [
+    { label: firstColumnLabel, sortKey: "firstColumn" },
+    { label: "Total No. of Lots", sortKey: "totalLots" },
+    { label: "Total Bales", sortKey: "totalBales" },
+    ...visibleColumns.map((column) => ({
+      label: column === "CG" ? "CG (most common)" : column,
+      sortKey: column,
+    })),
+  ];
+
+  const sortByColumn = (column: string) => {
+    setPage(1);
+    if (sortBy === column) {
+      setSortDirection((direction) => direction === "asc" ? "desc" : "asc");
+    } else {
+      setSortBy(column);
+      setSortDirection("asc");
+    }
+  };
+
+  return (
+    <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+          >
+            Back
+          </button>
+          <div>
+            <h2 className="text-xl font-bold text-gray-800">Trend Report</h2>
+            <p className="mt-1 text-sm text-gray-500">Filter arrival lots and choose which parameter groups to show.</p>
+          </div>
+        </div>
+        {loadingRows && <span className="text-sm text-gray-500">Loading results...</span>}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 xl:grid-cols-2">
+        <div>
+          <h3 className="mb-2 text-sm font-bold text-gray-700">Filters</h3>
+          <div className="flex flex-wrap gap-2">
+            {REPORT_FILTERS.map((filter) => (
+              <MultiSelectDropdown
+                key={filter.column}
+                label={filter.label}
+                options={filterOptions[filter.column] || []}
+                selectedValues={selectedFilters[filter.column] || []}
+                onChange={(values) => changeFilter(filter.column, values)}
+              />
+            ))}
+          </div>
+          {loadingOptions && <p className="mt-2 text-xs text-gray-500">Loading filter values...</p>}
+          {optionsError && (
+            <div role="alert" className="mt-2 flex items-center gap-3 text-sm text-red-700">
+              <span>{optionsError}</span>
+              <button type="button" onClick={() => void fetchFilterOptions()} className="font-semibold underline">Retry</button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-start gap-4">
+          <label className="min-w-52 flex-1">
+            <span className="mb-2 block text-sm font-bold text-gray-700">First Column</span>
+            <select
+              value={selectedFirstColumn}
+              onChange={(event) => {
+                setSelectedFirstColumn(event.target.value);
+                setPage(1);
+              }}
+              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+            >
+              {FIRST_COLUMN_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="min-w-52 flex-1">
+            <span className="mb-2 block text-sm font-bold text-gray-700">Parameter Groups</span>
+            <MultiSelectDropdown
+              label="Choose parameter groups"
+              options={PARAMETER_GROUPS.map((group) => group.label)}
+              selectedValues={PARAMETER_GROUPS.filter((group) => selectedGroups.includes(group.key)).map((group) => group.label)}
+              onChange={(labels) => changeGroups(
+                PARAMETER_GROUPS.filter((group) => labels.includes(group.label)).map((group) => group.key),
+              )}
+            />
+          </div>
+          <div className="min-w-52 flex-1">
+            <span className="mb-2 block text-sm font-bold text-gray-700">Parameters</span>
+            <MultiSelectDropdown
+              label={availableParameterColumns.length > 0 ? "Choose parameters" : "Select a parameter group first"}
+              options={[...availableParameterColumns]}
+              selectedValues={visibleColumns}
+              onChange={setSelectedParameters}
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              {visibleColumns.length} of {availableParameterColumns.length} visible
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {rowsError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{rowsError}</span>
+          <button type="button" onClick={() => setRetryCount((current) => current + 1)} className="font-semibold underline">Retry</button>
+        </div>
+      )}
+
+      <div className="max-h-[65vh] overflow-auto rounded-lg border border-gray-200">
+        <table className="min-w-max border-collapse text-left text-xs">
+          <thead className="sticky top-0 z-10 bg-gray-100 text-gray-700">
+            <tr>
+              {tableColumns.map((column) => (
+                <th
+                  key={column.sortKey}
+                  scope="col"
+                  aria-sort={sortBy === column.sortKey ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}
+                  className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold"
+                >
+                  <button
+                    type="button"
+                    onClick={() => sortByColumn(column.sortKey)}
+                    className="inline-flex items-center gap-1 text-left hover:text-red-700 focus:outline-none focus:ring-2 focus:ring-red-300"
+                  >
+                    {column.label}
+                    <span aria-hidden="true" className="text-gray-500">
+                      {sortBy === column.sortKey ? (sortDirection === "asc" ? "↑" : "↓") : "↕"}
+                    </span>
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {rows.map((row, rowIndex) => (
+              <tr key={`${row.firstColumn}-${rowIndex}`} className="hover:bg-gray-50">
+                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-medium text-gray-800">
+                  {row.firstColumn || "—"}
+                </td>
+                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
+                  {row.totalLots.toLocaleString()}
+                </td>
+                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
+                  {row.totalBales.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                </td>
+                {visibleColumns.map((column) => {
+                  const value = row.averages[column];
+                  return (
+                    <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
+                      {typeof value === "number" ? value.toFixed(2) : value ?? "—"}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+            {!loadingRows && !rowsError && rows.length === 0 && (
+              <tr>
+                <td colSpan={Math.max(tableColumns.length, 1)} className="px-4 py-8 text-center text-sm text-gray-500">
+                  No matching lots found.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <span className="text-gray-500">
+          {totalRows === 0
+            ? "No groups"
+            : `Showing ${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, totalRows)} of ${totalRows.toLocaleString()} groups`}
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            disabled={page === 1 || loadingRows}
+            className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            onClick={() => setPage((current) => current + 1)}
+            disabled={page * pageSize >= totalRows || loadingRows}
+            className="rounded-lg border border-gray-300 px-3 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
