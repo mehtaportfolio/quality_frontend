@@ -17,8 +17,8 @@ const REPORT_FILTERS = [
 ] as const;
 
 const FIRST_COLUMN_OPTIONS = [
-  { value: "BARGAINNO", label: "Bargain No" },
   { value: "categoryType", label: "Category & Category Type" },
+  { value: "BARGAINNO", label: "Bargain No" },
   { value: "STATION", label: "Station" },
   { value: "Remark 2", label: "Remark 2" },
   { value: "Godwn", label: "Godwn" },
@@ -140,7 +140,7 @@ function MultiSelectDropdown({
 export default function IndianCottonTrendReport({ onBack }: { onBack: () => void }) {
   const [filterOptions, setFilterOptions] = useState<Record<string, string[]>>({});
   const [selectedFilters, setSelectedFilters] = useState<Record<string, string[]>>({});
-  const [selectedFirstColumn, setSelectedFirstColumn] = useState<string>("BARGAINNO");
+  const [selectedFirstColumn, setSelectedFirstColumn] = useState<string>("categoryType");
   const [selectedGroups, setSelectedGroups] = useState<string[]>(PARAMETER_GROUPS.map((group) => group.key));
   const [selectedParameters, setSelectedParameters] = useState<string[]>(ALL_PARAMETER_COLUMNS);
   const [sortBy, setSortBy] = useState<string | null>(null);
@@ -153,6 +153,12 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
   const [optionsError, setOptionsError] = useState("");
   const [rowsError, setRowsError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
+  const [selectedStations, setSelectedStations] = useState<string[]>([]);
+  const [showStationMergeDialog, setShowStationMergeDialog] = useState(false);
+  const [parentStation, setParentStation] = useState("");
+  const [mergingStations, setMergingStations] = useState(false);
+  const [stationMergeError, setStationMergeError] = useState("");
+  const [stationMergeNotice, setStationMergeNotice] = useState("");
   const pageSize = 100;
 
   const availableParameterColumns: string[] = PARAMETER_GROUPS
@@ -222,7 +228,63 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
 
   const changeFilter = (column: string, values: string[]) => {
     setPage(1);
+    setSelectedStations([]);
     setSelectedFilters((current) => ({ ...current, [column]: values }));
+  };
+
+  const toggleStation = (station: string) => {
+    setSelectedStations((current) =>
+      current.includes(station)
+        ? current.filter((value) => value !== station)
+        : [...current, station],
+    );
+  };
+
+  const mergeSelectedStations = async () => {
+    const stationsToMerge = selectedStations.filter((station) => station !== parentStation);
+    if (!parentStation || stationsToMerge.length === 0) return;
+
+    setMergingStations(true);
+    setStationMergeError("");
+    setStationMergeNotice("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/station-merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stationValues: selectedStations, parentStation }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to merge stations.");
+      }
+
+      setStationMergeNotice(
+        `Merged ${stationsToMerge.length} station names into "${parentStation}" across ${result.updatedRows.toLocaleString()} result rows.`,
+      );
+      setSelectedStations([]);
+      setParentStation("");
+      setShowStationMergeDialog(false);
+      setSelectedFilters((current) => {
+        const stationFilters = current.STATION || [];
+        if (!stationFilters.some((station) => stationsToMerge.includes(station))) return current;
+        return {
+          ...current,
+          STATION: [
+            ...new Set([
+              ...stationFilters.filter((station) => !stationsToMerge.includes(station)),
+              parentStation,
+            ]),
+          ],
+        };
+      });
+      setRetryCount((current) => current + 1);
+      void fetchFilterOptions();
+    } catch (error) {
+      console.error("Indian cotton station merge failed:", error);
+      setStationMergeError(error instanceof Error ? error.message : "Failed to merge stations.");
+    } finally {
+      setMergingStations(false);
+    }
   };
 
   const changeGroups = (values: string[]) => {
@@ -311,6 +373,7 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
               onChange={(event) => {
                 setSelectedFirstColumn(event.target.value);
                 setPage(1);
+                setSelectedStations([]);
               }}
               className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
             >
@@ -352,10 +415,44 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
         </div>
       )}
 
+      {stationMergeNotice && (
+        <p role="status" className="rounded-lg bg-green-50 px-4 py-3 text-sm text-green-700">
+          {stationMergeNotice}
+        </p>
+      )}
+
+      {selectedFirstColumn === "STATION" && selectedStations.length >= 2 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+          <span className="text-sm font-semibold text-amber-900">
+            {selectedStations.length} station rows selected
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setParentStation("");
+              setStationMergeError("");
+              setShowStationMergeDialog(true);
+            }}
+            disabled={loadingRows}
+            className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Merge selected stations
+          </button>
+        </div>
+      )}
+
       <div className="max-h-[65vh] overflow-auto rounded-lg border border-gray-200">
         <table className="min-w-max border-collapse text-left text-xs">
           <thead className="sticky top-0 z-10 bg-gray-100 text-gray-700">
             <tr>
+              <th scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                Index No.
+              </th>
+              {selectedFirstColumn === "STATION" && (
+                <th scope="col" className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">
+                  Select
+                </th>
+              )}
               {tableColumns.map((column) => (
                 <th
                   key={column.sortKey}
@@ -378,30 +475,56 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.map((row, rowIndex) => (
-              <tr key={`${row.firstColumn}-${rowIndex}`} className="hover:bg-gray-50">
-                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-medium text-gray-800">
-                  {row.firstColumn || "—"}
-                </td>
-                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
-                  {row.totalLots.toLocaleString()}
-                </td>
-                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
-                  {row.totalBales.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                </td>
-                {visibleColumns.map((column) => {
-                  const value = row.averages[column];
-                  return (
-                    <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
-                      {typeof value === "number" ? value.toFixed(2) : value ?? "—"}
+            {rows.map((row, rowIndex) => {
+              const isSelectedStation = selectedStations.includes(row.firstColumn);
+              const isUnspecifiedStation = row.firstColumn === "Unspecified";
+              return (
+                <tr
+                  key={`${row.firstColumn}-${rowIndex}`}
+                  className={isSelectedStation ? "bg-amber-50" : "hover:bg-gray-50"}
+                >
+                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-500">
+                    {(page - 1) * pageSize + rowIndex + 1}
+                  </td>
+                  {selectedFirstColumn === "STATION" && (
+                    <td className="border-r border-gray-100 px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={isSelectedStation}
+                        onChange={() => toggleStation(row.firstColumn)}
+                        disabled={loadingRows || isUnspecifiedStation}
+                        aria-label={`Select station ${row.firstColumn} for merging`}
+                        title={isUnspecifiedStation ? "Unspecified station cannot be merged." : undefined}
+                        className="h-4 w-4 cursor-pointer accent-amber-700 disabled:cursor-not-allowed"
+                      />
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  )}
+                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-medium text-gray-800">
+                    {row.firstColumn || "—"}
+                  </td>
+                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
+                    {row.totalLots.toLocaleString()}
+                  </td>
+                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 font-semibold text-gray-800">
+                    {row.totalBales.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                  </td>
+                  {visibleColumns.map((column) => {
+                    const value = row.averages[column];
+                    return (
+                      <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
+                        {typeof value === "number" ? value.toFixed(2) : value ?? "—"}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
             {!loadingRows && !rowsError && rows.length === 0 && (
               <tr>
-                <td colSpan={Math.max(tableColumns.length, 1)} className="px-4 py-8 text-center text-sm text-gray-500">
+                <td
+                  colSpan={Math.max(tableColumns.length + 1 + (selectedFirstColumn === "STATION" ? 1 : 0), 1)}
+                  className="px-4 py-8 text-center text-sm text-gray-500"
+                >
                   No matching lots found.
                 </td>
               </tr>
@@ -409,6 +532,75 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
           </tbody>
         </table>
       </div>
+
+      {showStationMergeDialog && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="station-merge-title"
+            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="border-b border-gray-100 bg-gray-50 p-5">
+              <h3 id="station-merge-title" className="text-lg font-bold text-gray-800">
+                Merge stations
+              </h3>
+              <p className="mt-1 text-sm text-gray-600">
+                All Indian Cotton Results rows using the selected station names will be changed to the parent station.
+              </p>
+            </div>
+            <div className="space-y-4 p-5">
+              <div>
+                <p className="mb-2 text-sm font-semibold text-gray-700">Selected stations</p>
+                <ul className="flex flex-wrap gap-2">
+                  {selectedStations.map((station) => (
+                    <li key={station} className="rounded-full bg-amber-50 px-3 py-1 text-sm text-amber-900">
+                      {station}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <label className="block">
+                <span className="mb-1 block text-sm font-semibold text-gray-700">Parent station to keep</span>
+                <select
+                  value={parentStation}
+                  onChange={(event) => setParentStation(event.target.value)}
+                  disabled={mergingStations}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+                >
+                  <option value="">Choose parent station</option>
+                  {selectedStations.map((station) => (
+                    <option key={station} value={station}>{station}</option>
+                  ))}
+                </select>
+              </label>
+              {stationMergeError && (
+                <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {stationMergeError}
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-100 bg-gray-50 p-4">
+              <button
+                type="button"
+                onClick={() => setShowStationMergeDialog(false)}
+                disabled={mergingStations}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void mergeSelectedStations()}
+                disabled={!parentStation || mergingStations}
+                className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {mergingStations ? "Applying..." : "Apply"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <span className="text-gray-500">

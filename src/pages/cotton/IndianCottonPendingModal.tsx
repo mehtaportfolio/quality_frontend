@@ -83,10 +83,12 @@ const FIELD_TYPES: Record<IndianCottonField, "number" | "text" | "date"> = {
 
 export default function IndianCottonPendingModal({
   status,
+  cropYear,
   onClose,
   onUpdated,
 }: {
   status: IndianCottonStatusKey;
+  cropYear: string;
   onClose: () => void;
   onUpdated: () => void;
 }) {
@@ -125,7 +127,12 @@ export default function IndianCottonPendingModal({
     setError("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/pending/${status}`);
+      const query = new URLSearchParams();
+      if (cropYear) query.set("year", cropYear);
+      const queryString = query.toString();
+      const response = await fetch(
+        `${API_BASE_URL}/api/indian-cotton-results/pending/${status}${queryString ? `?${queryString}` : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to load pending bargains.");
@@ -137,7 +144,7 @@ export default function IndianCottonPendingModal({
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [cropYear, status]);
 
   useEffect(() => {
     void loadBargains();

@@ -14,11 +14,13 @@ interface SamplingCategoryFilter {
 
 export default function IndianCottonSamplingModal({
   categoryFilter,
+  cropYear,
   mode,
   onClose,
   onMarked,
 }: {
   categoryFilter: SamplingCategoryFilter | null;
+  cropYear: string;
   mode: "pending" | "completed";
   onClose: () => void;
   onMarked: () => void;
@@ -34,7 +36,12 @@ export default function IndianCottonSamplingModal({
     setError("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/${mode}`);
+      const query = new URLSearchParams();
+      if (cropYear) query.set("year", cropYear);
+      const queryString = query.toString();
+      const response = await fetch(
+        `${API_BASE_URL}/api/cotton/lot-sampling/${mode}${queryString ? `?${queryString}` : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || `Failed to load ${mode} sampling bargains.`);
@@ -55,7 +62,7 @@ export default function IndianCottonSamplingModal({
     } finally {
       setLoading(false);
     }
-  }, [categoryFilter, mode]);
+  }, [categoryFilter, cropYear, mode]);
 
   useEffect(() => {
     void loadBargains();
@@ -103,7 +110,9 @@ export default function IndianCottonSamplingModal({
               {categoryFilter ? `: ${categoryFilter.category} (${categoryFilter.categoryType})` : ""}
             </h3>
             <p className="mt-1 text-xs text-gray-500">
-              {mode === "completed" ? "Bargains marked as sampled." : "Tick a bargain to record that sampling is complete."}
+              {mode === "completed"
+                ? "Includes bargains marked as sampled or with HVI results."
+                : "Tick a bargain to record that sampling is complete."}
             </p>
           </div>
           <button

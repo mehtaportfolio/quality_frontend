@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import IndianCottonUploadModal from "./IndianCottonUploadModal";
 import IndianCottonArrivalUploadModal from "./IndianCottonArrivalUploadModal";
+import IndianCottonColumnUpdaterModal from "./IndianCottonColumnUpdaterModal";
 import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
 import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCottonPendingModal";
 import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal";
@@ -18,6 +19,8 @@ interface IndianCottonSummary {
   probeMoisture: number;
   afis: number;
   categories: Array<{ category: string; categoryType: string; count: number; bales: number }>;
+  years: string[];
+  latestResultsCropYear: string | null;
 }
 
 interface ArrivalSyncResult {
@@ -305,6 +308,8 @@ const EMPTY_SUMMARY: IndianCottonSummary = {
   probeMoisture: 0,
   afis: 0,
   categories: [],
+  years: [],
+  latestResultsCropYear: null,
 };
 
 const EMPTY_SAMPLING_SUMMARY: SamplingSummary = {
@@ -330,9 +335,12 @@ export default function IndianCottonManagement({
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showArrivalUploadModal, setShowArrivalUploadModal] = useState(false);
   const [showHviImportModal, setShowHviImportModal] = useState(false);
+  const [showColumnUpdaterModal, setShowColumnUpdaterModal] = useState(false);
   const [syncingArrivals, setSyncingArrivals] = useState(false);
   const [arrivalSyncError, setArrivalSyncError] = useState("");
   const [arrivalSyncResult, setArrivalSyncResult] = useState<ArrivalSyncResult | null>(null);
+  const [selectedCropYear, setSelectedCropYear] = useState("");
+  const hasAppliedDefaultCropYear = useRef(false);
   const [summary, setSummary] = useState<IndianCottonSummary>(EMPTY_SUMMARY);
   const [loadingSummary, setLoadingSummary] = useState(true);
   const [summaryError, setSummaryError] = useState("");
@@ -388,26 +396,42 @@ export default function IndianCottonManagement({
     setSummaryError("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/summary`);
+      const query = new URLSearchParams();
+      if (selectedCropYear) query.set("year", selectedCropYear);
+      const queryString = query.toString();
+      const response = await fetch(
+        `${API_BASE_URL}/api/indian-cotton-results/summary${queryString ? `?${queryString}` : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to load Indian cotton summary.");
       }
       setSummary(result.data);
+      if (!hasAppliedDefaultCropYear.current) {
+        hasAppliedDefaultCropYear.current = true;
+        if (result.data.latestResultsCropYear) {
+          setSelectedCropYear(result.data.latestResultsCropYear);
+        }
+      }
     } catch (error) {
       console.error("Failed to fetch Indian cotton summary:", error);
       setSummaryError(error instanceof Error ? error.message : "Failed to load Indian cotton summary.");
     } finally {
       setLoadingSummary(false);
     }
-  }, []);
+  }, [selectedCropYear]);
 
   const fetchSamplingSummary = useCallback(async () => {
     setLoadingSamplingSummary(true);
     setSamplingSummaryError("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/pending-summary`);
+      const query = new URLSearchParams();
+      if (selectedCropYear) query.set("year", selectedCropYear);
+      const queryString = query.toString();
+      const response = await fetch(
+        `${API_BASE_URL}/api/cotton/lot-sampling/pending-summary${queryString ? `?${queryString}` : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to load pending sampling summary.");
@@ -419,13 +443,18 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingSamplingSummary(false);
     }
-  }, []);
+  }, [selectedCropYear]);
 
   const downloadSamplingTable = useCallback(async () => {
     setDownloadingSamplingTable(true);
     setSamplingDownloadError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/cotton/lot-sampling/pending`);
+      const query = new URLSearchParams();
+      if (selectedCropYear) query.set("year", selectedCropYear);
+      const queryString = query.toString();
+      const response = await fetch(
+        `${API_BASE_URL}/api/cotton/lot-sampling/pending${queryString ? `?${queryString}` : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to load the sampling table.");
@@ -454,7 +483,7 @@ export default function IndianCottonManagement({
     } finally {
       setDownloadingSamplingTable(false);
     }
-  }, []);
+  }, [selectedCropYear]);
 
   const downloadTestingHistory = useCallback(async (month: string) => {
     setDownloadingTestingHistory(true);
@@ -509,6 +538,7 @@ export default function IndianCottonManagement({
         filters: JSON.stringify(reportFilters),
         numericFilters: JSON.stringify(reportNumericFilters),
       });
+      if (selectedCropYear) query.set("year", selectedCropYear);
       if (reportSortBy) {
         query.set("sortBy", reportSortBy);
         query.set("sortDirection", reportSortDirection);
@@ -527,7 +557,7 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingReport(false);
     }
-  }, [reportFilters, reportNumericFilters, reportPage, reportSortBy, reportSortDirection]);
+  }, [reportFilters, reportNumericFilters, reportPage, reportSortBy, reportSortDirection, selectedCropYear]);
 
   const sortReportByColumn = (column: string) => {
     setReportPage(1);
@@ -566,6 +596,7 @@ export default function IndianCottonManagement({
         filters: JSON.stringify(reportFilters),
         numericFilters: JSON.stringify(reportNumericFilters),
       });
+      if (selectedCropYear) query.set("year", selectedCropYear);
       const response = await fetch(
         `${API_BASE_URL}/api/indian-cotton-results/report/parameter-summary?${query.toString()}`,
       );
@@ -582,7 +613,7 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingParameterSummary(false);
     }
-  }, [reportFilters, reportNumericFilters]);
+  }, [reportFilters, reportNumericFilters, selectedCropYear]);
 
   const downloadFilteredReport = useCallback(async () => {
     setDownloadingReport(true);
@@ -596,6 +627,7 @@ export default function IndianCottonManagement({
           filters: JSON.stringify(reportFilters),
           numericFilters: JSON.stringify(reportNumericFilters),
         });
+        if (selectedCropYear) query.set("year", selectedCropYear);
         const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
         const result = await response.json();
         if (!response.ok || !result.success) {
@@ -623,14 +655,17 @@ export default function IndianCottonManagement({
       });
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Indian Cotton Results");
-      XLSX.writeFile(workbook, `indian_cotton_results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      XLSX.writeFile(
+        workbook,
+        `indian_cotton_results_${selectedCropYear || "all_years"}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
     } catch (error) {
       console.error("Failed to download filtered Indian cotton report:", error);
       setDownloadReportError(error instanceof Error ? error.message : "Failed to download filtered report.");
     } finally {
       setDownloadingReport(false);
     }
-  }, [reportFilters, reportNumericFilters]);
+  }, [reportFilters, reportNumericFilters, selectedCropYear]);
 
   useEffect(() => {
     void fetchSummary();
@@ -674,6 +709,7 @@ export default function IndianCottonManagement({
         arrivalCount: result.arrivalCount,
       });
       void fetchSummary();
+      void fetchSamplingSummary();
     } catch (error) {
       console.error("Failed to copy cotton arrival data to results:", error);
       setArrivalSyncError(error instanceof Error ? error.message : "Failed to copy arrival data to results.");
@@ -738,6 +774,24 @@ export default function IndianCottonManagement({
           </h2>
         </div>
         <div className="flex items-center gap-3">
+          <label className="sr-only" htmlFor="indian-cotton-crop-year">
+            Filter dashboard by crop year
+          </label>
+          <select
+            id="indian-cotton-crop-year"
+            value={selectedCropYear}
+            onChange={(event) => {
+              setReportPage(1);
+              setSelectedCropYear(event.target.value);
+            }}
+            aria-label="Filter dashboard by crop year"
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100"
+          >
+            <option value="">All crop years</option>
+            {summary.years.map((year) => (
+              <option key={year} value={year}>{year}</option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={() => void syncArrivalToResults()}
@@ -1090,6 +1144,24 @@ export default function IndianCottonManagement({
               </p>
             </div>
             <div className="flex items-center gap-2">
+              <label className="sr-only" htmlFor="indian-cotton-report-crop-year">
+                Filter report by crop year
+              </label>
+              <select
+                id="indian-cotton-report-crop-year"
+                value={selectedCropYear}
+                onChange={(event) => {
+                  setReportPage(1);
+                  setSelectedCropYear(event.target.value);
+                }}
+                aria-label="Filter report by crop year"
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-100"
+              >
+                <option value="">All crop years</option>
+                {summary.years.map((year) => (
+                  <option key={year} value={year}>{year}</option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => void fetchReport()}
@@ -1505,6 +1577,16 @@ export default function IndianCottonManagement({
               >
                 HVI Import
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUploadChoice(false);
+                  setShowColumnUpdaterModal(true);
+                }}
+                className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
+              >
+                Column Updater
+              </button>
             </div>
           </div>
         </div>
@@ -1562,31 +1644,54 @@ export default function IndianCottonManagement({
       {showHviImportModal && (
         <IndianCottonHviImportModal
           onClose={() => setShowHviImportModal(false)}
-          onUploadSuccess={() => void fetchSummary()}
+          onUploadSuccess={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
+        />
+      )}
+      {showColumnUpdaterModal && (
+        <IndianCottonColumnUpdaterModal
+          onClose={() => setShowColumnUpdaterModal(false)}
+          onUploadSuccess={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
         />
       )}
       {showUploadModal && (
         <IndianCottonUploadModal
           onClose={() => setShowUploadModal(false)}
-          onUploadSuccess={() => void fetchSummary()}
+          onUploadSuccess={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
         />
       )}
       {activeStatus && (
         <IndianCottonPendingModal
           status={activeStatus}
+          cropYear={selectedCropYear}
           onClose={() => setActiveStatus(null)}
-          onUpdated={() => void fetchSummary()}
+          onUpdated={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
         />
       )}
       {showParameterUpdate && (
         <IndianCottonParameterUpdateModal
           onClose={() => setShowParameterUpdate(false)}
-          onUpdated={() => void fetchSummary()}
+          onUpdated={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
         />
       )}
       {showSamplingModal && (
         <IndianCottonSamplingModal
           categoryFilter={samplingCategoryFilter}
+          cropYear={selectedCropYear}
           mode={samplingModalMode}
           onClose={() => setShowSamplingModal(false)}
           onMarked={() => void fetchSamplingSummary()}
@@ -1650,7 +1755,10 @@ export default function IndianCottonManagement({
       {showBargainLookupModal && (
         <IndianCottonBargainLookupModal
           onClose={() => setShowBargainLookupModal(false)}
-          onDeleted={() => void fetchSummary()}
+          onDeleted={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
         />
       )}
     </div>
