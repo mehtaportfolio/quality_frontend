@@ -39,6 +39,18 @@ const isBlank = (value: unknown) =>
   value === null || value === undefined || (typeof value === "string" && value.trim() === "");
 
 type ModalMessage = { text: string; type: "success" | "error" | "info" };
+type ColumnUpdaterTemplateRecord = { bargainNo: string; values: Record<string, unknown> };
+
+function isColumnUpdaterTemplateRecord(value: unknown): value is ColumnUpdaterTemplateRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.bargainNo === "string" &&
+    record.values !== null &&
+    typeof record.values === "object" &&
+    !Array.isArray(record.values)
+  );
+}
 
 function normalizeDate(value: unknown, column: string, rowNumber: number) {
   let year: number;
@@ -142,29 +154,33 @@ export default function IndianCottonColumnUpdaterModal({
       }
 
       const requestedColumns = result.data?.columns;
-      const bargainNos = result.data?.bargainNos;
+      const records = result.data?.records;
       if (
         !Array.isArray(requestedColumns) ||
         requestedColumns.some((column: unknown) => typeof column !== "string") ||
-        !Array.isArray(bargainNos) ||
-        bargainNos.some((bargainNo: unknown) => typeof bargainNo !== "string")
+        !Array.isArray(records) ||
+        records.some((record: unknown) => !isColumnUpdaterTemplateRecord(record))
       ) {
         throw new Error("The template service returned invalid bargain or column data.");
       }
-      if (bargainNos.length === 0) {
+      if (records.length === 0) {
         setMessage({ text: "No bargains were found in Indian Cotton Results.", type: "info" });
         return;
       }
 
       const headers = [KEY_COLUMN, ...requestedColumns];
+      const templateRecords = records as ColumnUpdaterTemplateRecord[];
       const worksheet = XLSX.utils.aoa_to_sheet([
         headers,
-        ...bargainNos.map((bargainNo) => [bargainNo, ...requestedColumns.map(() => "")]),
+        ...templateRecords.map((record) => [
+          record.bargainNo,
+          ...requestedColumns.map((column: string) => record.values[column] ?? ""),
+        ]),
       ]);
       const instructions = XLSX.utils.aoa_to_sheet([
         ["Indian Cotton Results Column Updater Instructions"],
         ["Keep BARGAINNO and all column headers unchanged."],
-        ["Fill only the selected columns you want to update."],
+        ["Current values are included for every bargain. Edit selected columns as needed."],
         ["Blank cells are ignored; nonblank values replace the current values."],
         ["Enter dates in YYYY-MM-DD format and numeric fields as numbers."],
       ]);
@@ -173,7 +189,7 @@ export default function IndianCottonColumnUpdaterModal({
       XLSX.utils.book_append_sheet(workbook, instructions, "Instructions");
       XLSX.writeFile(workbook, "indian_cotton_column_updater_template.xlsx");
       setTemplateColumns(requestedColumns);
-      setMessage({ text: `Template downloaded with ${bargainNos.length} bargains.`, type: "success" });
+      setMessage({ text: `Template downloaded with ${templateRecords.length} bargains.`, type: "success" });
     } catch (downloadError) {
       console.error("Indian cotton column updater template download failed:", downloadError);
       setMessage({
@@ -213,9 +229,11 @@ export default function IndianCottonColumnUpdaterModal({
       }
 
       const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, { defval: null });
-      const populatedRows = rawRows.filter((row) => templateColumns.some((column) => !isBlank(row[column])));
+      const populatedRows = rawRows.filter((row) =>
+        !isBlank(row[KEY_COLUMN]) || templateColumns.some((column) => !isBlank(row[column]))
+      );
       if (populatedRows.length === 0) {
-        throw new Error("No nonblank update values were found. Blank cells are ignored.");
+        throw new Error("The uploaded file contains no bargain rows.");
       }
 
       const seenBargainNos = new Set<string>();
@@ -248,11 +266,16 @@ export default function IndianCottonColumnUpdaterModal({
         return normalized;
       });
 
-      const batchSize = 500;
+      const batchSize = 100;
+      const totalBatches = Math.ceil(rows.length / batchSize);
+      let uploadedRows = 0;
+      setMessage({ text: `Upload progress: 0% (0 of ${rows.length} bargains).`, type: "info" });
+
       for (let offset = 0; offset < rows.length; offset += batchSize) {
         const batch = rows.slice(offset, offset + batchSize);
+        const batchNumber = Math.floor(offset / batchSize) + 1;
         setMessage({
-          text: `Uploading updates for ${Math.min(offset + batch.length, rows.length)} of ${rows.length} bargains...`,
+          text: `Uploading batch ${batchNumber} of ${totalBatches} · ${Math.round((uploadedRows / rows.length) * 100)}% complete.`,
           type: "info",
         });
         const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/column-updater/upload`, {
@@ -266,6 +289,11 @@ export default function IndianCottonColumnUpdaterModal({
         }
         updated += result.updated;
         unchanged += result.unchanged;
+        uploadedRows += batch.length;
+        setMessage({
+          text: `Upload progress: ${Math.round((uploadedRows / rows.length) * 100)}% (${uploadedRows} of ${rows.length} bargains).`,
+          type: "info",
+        });
       }
 
       setMessage({
@@ -304,7 +332,7 @@ export default function IndianCottonColumnUpdaterModal({
               Indian Cotton Column Updater
             </h3>
             <p className="mt-1 text-sm text-gray-500">
-              Choose columns, download the blank template, then upload it with your changes.
+              Choose columns, download current values for every bargain, then upload your changes.
             </p>
           </div>
           <button

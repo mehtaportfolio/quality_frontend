@@ -586,16 +586,22 @@ export default function IndianCottonManagement({
       }
 
       const rows = result.data.map(
-        (bargain: { bargainNo: string; category: string; categoryType: string }, index: number) => ({
+        (bargain: {
+          bargainNo: string;
+          arrivalDate: string | null;
+          category: string;
+          categoryType: string;
+        }, index: number) => ({
           Index: index + 1,
           BARGAINNO: bargain.bargainNo,
+          "Arrival date": bargain.arrivalDate,
           Category: bargain.category,
           "Category Type": bargain.categoryType,
           Sampled: "No",
         }),
       );
       const worksheet = XLSX.utils.json_to_sheet(rows, {
-        header: ["Index", "BARGAINNO", "Category", "Category Type", "Sampled"],
+        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Sampled"],
       });
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Sampling");

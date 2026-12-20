@@ -118,7 +118,7 @@ const TEMPLATE_OPTIONS = [
   { key: "hvi", label: "HVI data", columns: HVI_COLUMNS },
   { key: "trash-moisture", label: "Trash & Moisture data", columns: TRASH_MOISTURE_COLUMNS },
   { key: "afis", label: "AFIS data", columns: AFIS_COLUMNS },
-  { key: "all", label: "All data", columns: [...HVI_COLUMNS, ...TRASH_MOISTURE_COLUMNS, ...AFIS_COLUMNS] },
+  { key: "all", label: "All data", columns: COLUMNS.slice(1) },
 ] as const;
 
 const RESULT_TEMPLATE_COLUMNS: ReadonlySet<string> = new Set(TEMPLATE_OPTIONS.flatMap((option) => option.columns));
@@ -238,7 +238,10 @@ export default function IndianCottonUploadModal({
     setMessage({ text: "Finding bargains with missing data...", type: "info" });
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/parameters`);
+      const includeAllColumns = option.key === "all";
+      const response = await fetch(
+        `${API_BASE_URL}/api/indian-cotton-results/parameters${includeAllColumns ? "?includeAllColumns=true" : ""}`,
+      );
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to find bargains with missing data.");
@@ -267,12 +270,20 @@ export default function IndianCottonUploadModal({
       const worksheet = XLSX.utils.aoa_to_sheet(data);
       const instructions = XLSX.utils.aoa_to_sheet([
         ["Indian Cotton Results Upload Instructions"],
-        ["Fill only the missing result values and keep BARGAINNO unchanged."],
-        ["Existing populated result values will not be overwritten during upload."],
+        [
+          includeAllColumns
+            ? "Existing bargains get missing values filled; new BARGAINNO values add new bargains."
+            : "Fill only the missing result values and keep BARGAINNO unchanged.",
+        ],
+        [
+          includeAllColumns
+            ? "Populated values on existing bargains will not be overwritten."
+            : "Existing populated result values will not be overwritten during upload.",
+        ],
         ["Enter dates in YYYY-MM-DD format and numeric fields as numbers."],
       ]);
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Results");
+      XLSX.utils.book_append_sheet(workbook, worksheet, includeAllColumns ? "All Data" : "Results");
       XLSX.utils.book_append_sheet(workbook, instructions, "Instructions");
       XLSX.writeFile(workbook, `indian_cotton_${option.key}_template.xlsx`);
       setMessage({ text: `Template downloaded with ${missingBargains.length} bargains.`, type: "success" });
@@ -303,7 +314,14 @@ export default function IndianCottonUploadModal({
       const worksheet = workbook.Sheets[firstSheetName];
       const headerRows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, blankrows: false });
       const headers = headerRows[0]?.map((header) => String(header ?? "")) ?? [];
-      const isFullResultsTemplate = COLUMNS.every((column) => headers.includes(column));
+      const isAllDataTemplate = firstSheetName === "All Data";
+      if (
+        isAllDataTemplate &&
+        (headers.length !== COLUMNS.length || !COLUMNS.every((column, index) => headers[index] === column))
+      ) {
+        throw new Error("The All Data template must include all Indian Cotton Results columns in their original order.");
+      }
+      const isFullResultsTemplate = !isAllDataTemplate && COLUMNS.every((column) => headers.includes(column));
       if (!isFullResultsTemplate) {
         if (!headers.includes("BARGAINNO")) {
           throw new Error("The results template must include BARGAINNO.");
@@ -334,9 +352,13 @@ export default function IndianCottonUploadModal({
       const response = await fetch(
         `${API_BASE_URL}/api/indian-cotton-results/${isFullResultsTemplate ? "bulk" : "update-bulk"}`,
         {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: data }),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rows: data,
+            insertMissing: isAllDataTemplate,
+            overwriteExisting: isAllDataTemplate,
+          }),
         }
       );
       const result = await response.json();
@@ -347,7 +369,9 @@ export default function IndianCottonUploadModal({
       setMessage({
         text: isFullResultsTemplate
           ? `Successfully uploaded ${result.inserted} rows.`
-          : `Updated ${result.updated} bargains. ${result.unchanged} bargains had no new blank values to update.`,
+          : isAllDataTemplate
+            ? `Added ${result.inserted} new bargains and updated ${result.updated} existing bargains. ${result.unchanged} bargains had no new blank values to update.`
+            : `Updated ${result.updated} bargains. ${result.unchanged} bargains had no new blank values to update.`,
         type: "success",
       });
       onUploadSuccess();

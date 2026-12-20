@@ -3,6 +3,7 @@ import { API_BASE_URL } from "../../config";
 
 interface PendingSamplingBargain {
   bargainNo: string;
+  arrivalDate: string | null;
   category: string;
   categoryType: string;
 }
@@ -101,7 +102,7 @@ export default function IndianCottonSamplingModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="sampling-list-title"
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-gray-100 bg-gray-50 p-5">
           <div>
@@ -145,6 +146,7 @@ export default function IndianCottonSamplingModal({
                 <tr>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Index</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">BARGAINNO</th>
+                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Arrival date</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category Type</th>
                   <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700">
@@ -160,6 +162,9 @@ export default function IndianCottonSamplingModal({
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-500">{index + 1}</td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 font-semibold text-gray-800">
                         {bargain.bargainNo}
+                      </td>
+                      <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">
+                        {bargain.arrivalDate || "—"}
                       </td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.category}</td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.categoryType}</td>
