@@ -29,18 +29,8 @@ interface AppUser extends PageAccessUser {
   role: Role;
 }
 
-function getDefaultTab(user: AppUser): DashboardTab {
-  if (user.role === "Admin") return "home";
-
-  const firstAvailablePage = PAGE_ACCESS_OPTIONS.find(
-    ({ key }) =>
-      key !== "home" &&
-      key !== "uster-report" &&
-      user.page_permissions?.includes(key) === true
-  );
-  return firstAvailablePage && firstAvailablePage.key !== "uster-report"
-    ? firstAvailablePage.key
-    : "home";
+function getDefaultTab(): DashboardTab {
+  return "home";
 }
 
 function getAccessibleTab(value: string, user: AppUser): DashboardTab | null {
@@ -60,7 +50,7 @@ function App() {
 
   const handleLoginSuccess = (loggedInUser: AppUser) => {
     setUser(loggedInUser);
-    setActiveTab(getDefaultTab(loggedInUser));
+    setActiveTab(getDefaultTab());
   };
 
   const handleLogout = () => {
@@ -99,7 +89,7 @@ function App() {
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
 
-  const defaultTab = getDefaultTab(user);
+  const defaultTab = getDefaultTab();
 
   return (
     <div className="min-h-screen bg-white flex flex-col">

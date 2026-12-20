@@ -14,16 +14,22 @@ interface LoginProps {
 }
 
 const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
-  const [role, setRole] = useState("Admin");
+  const [role, setRole] = useState<Role>("Manager");
   const [secretPassword, setSecretPassword] = useState("");
   const [showSecretModal, setShowSecretModal] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const openPasswordModal = (loginRole: Role) => {
+    setRole(loginRole);
+    setError("");
+    setSecretPassword("");
+    setShowSecretModal(true);
+  };
+
   const handleInitialSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
-    setShowSecretModal(true);
+    openPasswordModal("Manager");
   };
 
   const handleFinalLogin = async (e: React.FormEvent) => {
@@ -42,7 +48,6 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
       if (fetchError || !data) {
         setError("Invalid login details. Please check your role and password.");
-        setShowSecretModal(false);
         setSecretPassword("");
         return;
       }
@@ -62,7 +67,6 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     } catch (err) {
       setError("An error occurred during login. Please try again.");
       console.error("Login error:", err);
-      setShowSecretModal(false);
     } finally {
       setLoading(false);
     }
@@ -70,6 +74,15 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
   return (
     <div className="relative isolate flex items-center justify-center min-h-screen bg-gray-100 overflow-hidden">
+      <button
+        type="button"
+        aria-label="Admin login"
+        title="Admin login"
+        onClick={() => openPasswordModal("Admin")}
+        className="absolute top-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-red-200 bg-white font-bold text-red-700 shadow-sm transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500"
+      >
+        A
+      </button>
       <div
         aria-hidden="true"
         className="absolute top-10 left-1/2 -translate-x-1/2 pointer-events-none select-none"
@@ -92,15 +105,10 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
         <form className="relative z-10 space-y-4" onSubmit={handleInitialSubmit}>
           <div>
-            <label className="block text-sm font-medium text-gray-700">Role</label>
-            <select
-              className="w-full px-4 py-2 mt-1 border rounded-lg focus:ring-red-500 focus:border-red-500 outline-none"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-            >
-              <option value="Admin">Admin</option>
-              <option value="Manager">User</option>
-            </select>
+            <label className="block text-sm font-medium text-gray-700">Login as</label>
+            <div className="w-full px-4 py-2 mt-1 border rounded-lg bg-gray-50 text-gray-700">
+              User
+            </div>
           </div>
 
           <button
@@ -115,8 +123,13 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         {showSecretModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
             <div className="w-full max-w-sm p-6 bg-white rounded-xl shadow-2xl border-t-4 border-red-600">
-              <h3 className="text-xl font-bold text-gray-800 mb-4">Verification Required</h3>
+              <h3 className="text-xl font-bold text-gray-800 mb-4">
+                {role === "Admin" ? "Admin Login" : "User Login"}
+              </h3>
               <p className="text-sm text-gray-600 mb-4">Please enter your secret password to proceed.</p>
+              {error && (
+                <p role="alert" className="mb-4 text-sm text-red-700">{error}</p>
+              )}
               
               <form onSubmit={handleFinalLogin}>
                 <input
@@ -135,6 +148,7 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                     onClick={() => {
                       setShowSecretModal(false);
                       setSecretPassword("");
+                      setError("");
                     }}
                     className="flex-1 py-2 font-semibold text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition"
                   >

@@ -9,6 +9,8 @@ import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCo
 import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal";
 import IndianCottonSamplingModal from "./IndianCottonSamplingModal";
 import IndianCottonBargainLookupModal from "./IndianCottonBargainLookupModal";
+import IndianCottonAnalysis from "./IndianCottonAnalysis";
+import IndianCottonLimits from "./IndianCottonLimits";
 import IndianCottonTrendReport from "./IndianCottonTrendReport";
 import IndianCottonTracker from "./IndianCottonTracker";
 
@@ -55,6 +57,7 @@ const REPORT_FILTER_COLUMNS = [
   { column: "Category Type", label: "Category Type" },
   { column: "STATION", label: "STATION" },
   { column: "Arrival date", label: "Arrival date" },
+  { column: "Testing Date", label: "Testing Date" },
   { column: "Godwn", label: "Godwn" },
   { column: "Lotno", label: "Lotno" },
   { column: "Remarks", label: "Remarks" },
@@ -90,6 +93,12 @@ const REPORT_NUMERIC_FILTER_COLUMNS = new Set([
   "FINE",
   "IFC%",
   "MAT RATIO",
+]);
+
+const REPORT_DATE_FILTER_COLUMNS = new Set([
+  "Arrival date",
+  "Testing Date",
+  "Afis Testing   Date",
 ]);
 
 type NumericFilterOperator = "gte" | "gt" | "lt" | "lte";
@@ -197,6 +206,104 @@ function IndianCottonReportFilter({
               <p className="py-2 text-xs font-normal text-gray-500">Search to narrow the list of values.</p>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IndianCottonReportDateFilter({
+  label,
+  selectedValues,
+  onChange,
+}: {
+  label: string;
+  selectedValues: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [date, setDate] = useState("");
+
+  const addDate = () => {
+    if (!date || selectedValues.includes(date)) return;
+    onChange([...selectedValues, date].sort());
+    setDate("");
+  };
+
+  return (
+    <div className="relative ml-1 inline-block align-middle">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-label={`Choose ${label}${selectedValues.length > 0 ? `, ${selectedValues.length} selected` : ""}`}
+        title={`Choose ${label}`}
+        onClick={() => setIsOpen((open) => !open)}
+        className={`inline-flex items-center gap-1 rounded p-1 align-middle ${
+          selectedValues.length > 0 ? "text-red-700" : "text-gray-500"
+        } hover:bg-gray-200`}
+      >
+        <svg
+          aria-hidden="true"
+          className="h-4 w-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path d="M16 3v4M8 3v4M3 11h18" />
+        </svg>
+        {selectedValues.length > 0 && (
+          <span className="text-[10px] font-bold">{selectedValues.length}</span>
+        )}
+      </button>
+      {isOpen && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-3 text-left shadow-xl">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-gray-700">{label}</span>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              disabled={selectedValues.length === 0}
+              className="text-xs font-medium text-red-700 disabled:text-gray-400"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <input
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              aria-label={`Choose ${label}`}
+              className="min-w-0 flex-1 rounded border border-gray-300 px-2 py-1.5 text-xs font-normal"
+            />
+            <button
+              type="button"
+              onClick={addDate}
+              disabled={!date || selectedValues.includes(date)}
+              className="rounded bg-red-700 px-2 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Add
+            </button>
+          </div>
+          {selectedValues.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {selectedValues.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onChange(selectedValues.filter((selected) => selected !== value))}
+                  aria-label={`Remove ${value} from ${label} filter`}
+                  className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-800 hover:bg-red-100"
+                >
+                  {value} ×
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -366,6 +473,8 @@ export default function IndianCottonManagement({
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState("");
   const [reportFilters, setReportFilters] = useState<Record<string, string[]>>({});
+  const [draftReportCategories, setDraftReportCategories] = useState<string[]>([]);
+  const [draftReportCategoryTypes, setDraftReportCategoryTypes] = useState<string[]>([]);
   const [reportNumericFilters, setReportNumericFilters] = useState<Record<string, NumericReportFilter>>({});
   const [reportFilterResetKey, setReportFilterResetKey] = useState(0);
   const [reportFilterOptions, setReportFilterOptions] = useState<Record<string, string[]>>({});
@@ -385,11 +494,27 @@ export default function IndianCottonManagement({
   const [showBargainLookupModal, setShowBargainLookupModal] = useState(false);
   const [showTrendReport, setShowTrendReport] = useState(false);
   const [showCottonTracker, setShowCottonTracker] = useState(false);
+  const [showAnalysisPage, setShowAnalysisPage] = useState(false);
+  const [showLimitsModal, setShowLimitsModal] = useState(false);
+  const [analysisLimitsRefreshKey, setAnalysisLimitsRefreshKey] = useState(0);
   const [testingHistoryMonth, setTestingHistoryMonth] = useState(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
   const reportPageSize = 100;
+  const hasReportCategorySelection = (reportFilters.Category?.length ?? 0) > 0
+    || (reportFilters["Category Type"]?.length ?? 0) > 0;
+  const reportCategoryOptions = [...new Set(summary.categories.map(({ category }) => category))]
+    .filter(Boolean)
+    .sort((left, right) => left.localeCompare(right));
+  const reportCategoryTypeOptions = [...new Set(summary.categories.map(({ categoryType }) => categoryType))]
+    .filter(Boolean)
+    .sort((left, right) => left.localeCompare(right));
+  const reportParameterOptions = (
+    reportColumns.length > 0
+      ? reportColumns.filter((column) => REPORT_NUMERIC_FILTER_COLUMNS.has(column))
+      : [...REPORT_NUMERIC_FILTER_COLUMNS]
+  ).sort((left, right) => left.localeCompare(right));
 
   const fetchSummary = useCallback(async () => {
     setLoadingSummary(true);
@@ -528,6 +653,15 @@ export default function IndianCottonManagement({
   }, []);
 
   const fetchReport = useCallback(async () => {
+    if (!hasReportCategorySelection) {
+      setReportRows([]);
+      setReportColumns([]);
+      setReportTotalRows(0);
+      setReportError("");
+      setLoadingReport(false);
+      return;
+    }
+
     setLoadingReport(true);
     setReportError("");
 
@@ -557,7 +691,7 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingReport(false);
     }
-  }, [reportFilters, reportNumericFilters, reportPage, reportSortBy, reportSortDirection, selectedCropYear]);
+  }, [hasReportCategorySelection, reportFilters, reportNumericFilters, reportPage, reportSortBy, reportSortDirection, selectedCropYear]);
 
   const sortReportByColumn = (column: string) => {
     setReportPage(1);
@@ -573,7 +707,11 @@ export default function IndianCottonManagement({
     setLoadingReportFilterOptions(true);
     setReportFilterOptionsError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report/filters`);
+      const query = new URLSearchParams({
+        filters: JSON.stringify(reportFilters),
+        numericFilters: JSON.stringify(reportNumericFilters),
+      });
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report/filters?${query.toString()}`);
       const result = await response.json();
       if (!response.ok || !result.success) {
         throw new Error(result.error || "Failed to load report filter options.");
@@ -586,9 +724,18 @@ export default function IndianCottonManagement({
       setLoadingReportFilterOptions(false);
       setReportFilterOptionsLoaded(true);
     }
-  }, []);
+  }, [reportFilters, reportNumericFilters]);
 
   const fetchParameterSummary = useCallback(async () => {
+    if (!hasReportCategorySelection) {
+      setParameterSummary({});
+      setParameterSummaryColumns([]);
+      setReportTotals({ totalLots: 0, totalBales: 0 });
+      setParameterSummaryError("");
+      setLoadingParameterSummary(false);
+      return;
+    }
+
     setLoadingParameterSummary(true);
     setParameterSummaryError("");
     try {
@@ -613,7 +760,7 @@ export default function IndianCottonManagement({
     } finally {
       setLoadingParameterSummary(false);
     }
-  }, [reportFilters, reportNumericFilters, selectedCropYear]);
+  }, [hasReportCategorySelection, reportFilters, reportNumericFilters, selectedCropYear]);
 
   const downloadFilteredReport = useCallback(async () => {
     setDownloadingReport(true);
@@ -677,17 +824,28 @@ export default function IndianCottonManagement({
 
   useEffect(() => {
     if (activeTab === "report") void fetchReport();
-  }, [activeTab, fetchReport]);
+  }, [activeTab, fetchReport, hasReportCategorySelection]);
 
   useEffect(() => {
     if (activeTab === "report") void fetchParameterSummary();
-  }, [activeTab, fetchParameterSummary]);
+  }, [activeTab, fetchParameterSummary, hasReportCategorySelection]);
 
   useEffect(() => {
-    if (activeTab === "report" && !reportFilterOptionsLoaded && !loadingReportFilterOptions) {
+    if (
+      activeTab === "report"
+      && hasReportCategorySelection
+      && !reportFilterOptionsLoaded
+      && !loadingReportFilterOptions
+    ) {
       void fetchReportFilterOptions();
     }
-  }, [activeTab, fetchReportFilterOptions, loadingReportFilterOptions, reportFilterOptionsLoaded]);
+  }, [
+    activeTab,
+    fetchReportFilterOptions,
+    hasReportCategorySelection,
+    loadingReportFilterOptions,
+    reportFilterOptionsLoaded,
+  ]);
 
   const syncArrivalToResults = async () => {
     setSyncingArrivals(true);
@@ -1140,7 +1298,9 @@ export default function IndianCottonManagement({
             <div>
               <h2 className="text-xl font-bold text-gray-800">Indian Cotton Results</h2>
               <p className="mt-1 text-sm text-gray-500">
-                All result columns · {reportTotalRows.toLocaleString()} rows
+                {hasReportCategorySelection
+                  ? `All result columns · ${reportTotalRows.toLocaleString()} rows`
+                  : "Select a category or category type to load results."}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1165,7 +1325,7 @@ export default function IndianCottonManagement({
               <button
                 type="button"
                 onClick={() => void fetchReport()}
-                disabled={loadingReport}
+                disabled={loadingReport || !hasReportCategorySelection}
                 className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loadingReport ? "Loading..." : "Refresh"}
@@ -1174,9 +1334,15 @@ export default function IndianCottonManagement({
                 type="button"
                 onClick={() => {
                   setReportFilters({});
+                  setDraftReportCategories([]);
+                  setDraftReportCategoryTypes([]);
                   setReportNumericFilters({});
                   setReportPage(1);
                   setReportFilterResetKey((key) => key + 1);
+                  setReportFilterOptionsLoaded(false);
+                  setReportRows([]);
+                  setReportColumns([]);
+                  setReportTotalRows(0);
                 }}
                 disabled={!hasReportFilters}
                 className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1186,7 +1352,7 @@ export default function IndianCottonManagement({
               <button
                 type="button"
                 onClick={() => void downloadFilteredReport()}
-                disabled={downloadingReport || reportTotalRows === 0}
+                disabled={downloadingReport || !hasReportCategorySelection || reportTotalRows === 0}
                 className="rounded-lg bg-green-700 px-3 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {downloadingReport ? "Preparing Excel..." : "Excel"}
@@ -1212,6 +1378,46 @@ export default function IndianCottonManagement({
           {loadingReportFilterOptions && (
             <p className="text-sm text-gray-500">Loading filter values...</p>
           )}
+
+          <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-gray-700">Category</span>
+              <IndianCottonReportFilter
+                label="Category"
+                options={reportCategoryOptions}
+                selectedValues={draftReportCategories}
+                onChange={setDraftReportCategories}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-gray-700">Category Type</span>
+              <IndianCottonReportFilter
+                label="Category Type"
+                options={reportCategoryTypeOptions}
+                selectedValues={draftReportCategoryTypes}
+                onChange={setDraftReportCategoryTypes}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setReportPage(1);
+                setReportFilters((current) => ({
+                  ...current,
+                  Category: draftReportCategories,
+                  "Category Type": draftReportCategoryTypes,
+                }));
+                setReportFilterOptionsLoaded(false);
+              }}
+              disabled={
+                loadingReport
+                || (draftReportCategories.length === 0 && draftReportCategoryTypes.length === 0)
+              }
+              className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Apply
+            </button>
+          </div>
 
           <div className="max-h-[70vh] overflow-auto rounded-lg border border-gray-200">
             <table className="min-w-max border-collapse text-left text-xs">
@@ -1243,7 +1449,21 @@ export default function IndianCottonManagement({
                               {reportSortBy === column ? (reportSortDirection === "asc" ? "↑" : "↓") : "↕"}
                             </span>
                           </button>
-                          {filterDefinition ? (
+                          {filterDefinition && REPORT_DATE_FILTER_COLUMNS.has(column) ? (
+                            <IndianCottonReportDateFilter
+                              label={filterDefinition.label}
+                              selectedValues={reportFilters[column] || []}
+                              onChange={(values) => {
+                                setReportPage(1);
+                                setReportFilters((current) => ({ ...current, [column]: values }));
+                                if (column === "Category" || column === "Category Type") {
+                                  setReportFilterOptionsLoaded(false);
+                                }
+                                if (column === "Category") setDraftReportCategories(values);
+                                if (column === "Category Type") setDraftReportCategoryTypes(values);
+                              }}
+                            />
+                          ) : filterDefinition ? (
                             <IndianCottonReportFilter
                               label={filterDefinition.label}
                               options={reportFilterOptions[column] || []}
@@ -1279,7 +1499,7 @@ export default function IndianCottonManagement({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {reportRows.map((row, rowIndex) => (
+                {hasReportCategorySelection && reportRows.map((row, rowIndex) => (
                   <tr key={`${String(row.BARGAINNO ?? "")}-${rowIndex}`} className="hover:bg-gray-50">
                     <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
                       {(reportPage - 1) * reportPageSize + rowIndex + 1}
@@ -1294,7 +1514,14 @@ export default function IndianCottonManagement({
                     })}
                   </tr>
                 ))}
-                {!loadingReport && !reportError && reportRows.length === 0 && (
+                {!hasReportCategorySelection && (
+                  <tr>
+                    <td colSpan={reportColumns.length + 1} className="px-4 py-8 text-center text-sm text-gray-500">
+                      Select a category or category type above, then click Apply to load the report.
+                    </td>
+                  </tr>
+                )}
+                {hasReportCategorySelection && !loadingReport && !reportError && reportRows.length === 0 && (
                   <tr>
                     <td colSpan={reportColumns.length + 1} className="px-4 py-8 text-center text-sm text-gray-500">
                       No Indian cotton results found.
@@ -1334,7 +1561,7 @@ export default function IndianCottonManagement({
             </div>
           </div>
 
-          <section className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4">
+          {hasReportCategorySelection && <section className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-bold text-gray-800">Filtered Parameter Summary</h3>
@@ -1403,10 +1630,30 @@ export default function IndianCottonManagement({
                 </tbody>
               </table>
             </div>
-          </section>
+          </section>}
         </section>
       ) : (
-        showTrendReport ? (
+        showAnalysisPage ? (
+          <>
+            <IndianCottonAnalysis
+              onBack={() => setShowAnalysisPage(false)}
+              onOpenLimits={() => setShowLimitsModal(true)}
+              categoryTypeOptions={summary.categories}
+              year={selectedCropYear}
+              limitsRefreshKey={analysisLimitsRefreshKey}
+            />
+            {showLimitsModal && (
+              <IndianCottonLimits
+                onClose={() => {
+                  setShowLimitsModal(false);
+                  setAnalysisLimitsRefreshKey((key) => key + 1);
+                }}
+                parameterOptions={reportParameterOptions}
+                categoryOptions={reportCategoryOptions}
+              />
+            )}
+          </>
+        ) : showTrendReport ? (
           <IndianCottonTrendReport onBack={() => setShowTrendReport(false)} />
         ) : showCottonTracker ? (
           <IndianCottonTracker onBack={() => setShowCottonTracker(false)} />
@@ -1504,6 +1751,29 @@ export default function IndianCottonManagement({
               <svg
                 aria-hidden="true"
                 className="h-7 w-7 shrink-0 text-teal-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 3v18h18" />
+                <path d="M7 14h3v4H7zM11 9h3v9h-3zM15 5h3v13h-3z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAnalysisPage(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-amber-100 bg-amber-50 p-5 text-left transition hover:border-amber-200 hover:bg-amber-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-amber-700">Analysis</p>
+                <p className="mt-1 text-sm text-gray-600">Open the analysis page</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-amber-700"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"

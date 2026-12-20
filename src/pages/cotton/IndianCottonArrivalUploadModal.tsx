@@ -101,7 +101,8 @@ export default function IndianCottonArrivalUploadModal({
     const instructions = XLSX.utils.aoa_to_sheet([
       ["Cotton Arrival Upload Instructions"],
       ["Fill in the Cotton Arrival worksheet and keep all column headers unchanged."],
-      ["BARGAINNO is required and must be unique."],
+      ["BARGAINNO is required and must be unique within this upload."],
+      ["Existing BARGAINNO records will be replaced by the uploaded row."],
       ["Enter Arrival date in YYYY-MM-DD format."],
       ["Enter numeric fields as numbers and leave empty values blank."],
     ]);
@@ -119,7 +120,7 @@ export default function IndianCottonArrivalUploadModal({
     setMessage({ text: "Processing file...", type: "info" });
 
     try {
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) throw new Error("The uploaded workbook has no worksheets.");
 
@@ -151,7 +152,7 @@ export default function IndianCottonArrivalUploadModal({
         throw new Error(result.error || "Failed to upload cotton arrival data.");
       }
 
-      setMessage({ text: `Successfully uploaded ${result.inserted} arrival records.`, type: "success" });
+      setMessage({ text: `Successfully uploaded ${result.uploaded} arrival records.`, type: "success" });
       onUploadSuccess();
     } catch (error) {
       console.error("Cotton arrival upload failed:", error);
@@ -231,7 +232,7 @@ export default function IndianCottonArrivalUploadModal({
           </label>
 
           <p className="text-center text-xs text-gray-500">
-            BARGAINNO is required and must not already exist in Cotton Arrival.
+            BARGAINNO must be unique within the file. Existing records with the same BARGAINNO will be updated.
           </p>
         </div>
 

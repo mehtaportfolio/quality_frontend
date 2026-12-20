@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE_URL } from "../../config";
+import {
+  ALL_INDIAN_COTTON_PARAMETER_COLUMNS,
+  INDIAN_COTTON_PARAMETER_GROUPS,
+} from "./indianCottonReportConfig";
 
 interface TrendReportRow {
   firstColumn: string;
@@ -23,38 +27,6 @@ const FIRST_COLUMN_OPTIONS = [
   { value: "Remark 2", label: "Remark 2" },
   { value: "Godwn", label: "Godwn" },
 ] as const;
-
-const PARAMETER_GROUPS = [
-  {
-    key: "hvi",
-    label: "HVI Data",
-    columns: ["LEN", "UNF", "SCI", "MIC", "MIC CV%", "STR", "ELG", "SFI", "Rd", "B", "CG"],
-  },
-  {
-    key: "trashMoisture",
-    label: "Trash & Moisture",
-    columns: ["TRASH%", "MC", "Probe Moisture"],
-  },
-  {
-    key: "afis",
-    label: "AFIS Data",
-    columns: [
-      "NEP CNT/G",
-      "NEP(UM)",
-      "SCN CNT/G",
-      "SCN(UM)",
-      "SFC(W)",
-      "UQL",
-      "L(N)",
-      "SFC(N)",
-      "FINE",
-      "IFC%",
-      "MAT RATIO",
-    ],
-  },
-] as const;
-
-const ALL_PARAMETER_COLUMNS: string[] = PARAMETER_GROUPS.flatMap((group) => group.columns);
 
 function MultiSelectDropdown({
   label,
@@ -141,8 +113,8 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
   const [filterOptions, setFilterOptions] = useState<Record<string, string[]>>({});
   const [selectedFilters, setSelectedFilters] = useState<Record<string, string[]>>({});
   const [selectedFirstColumn, setSelectedFirstColumn] = useState<string>("categoryType");
-  const [selectedGroups, setSelectedGroups] = useState<string[]>(PARAMETER_GROUPS.map((group) => group.key));
-  const [selectedParameters, setSelectedParameters] = useState<string[]>(ALL_PARAMETER_COLUMNS);
+  const [selectedGroups, setSelectedGroups] = useState<string[]>(INDIAN_COTTON_PARAMETER_GROUPS.map((group) => group.key));
+  const [selectedParameters, setSelectedParameters] = useState<string[]>(ALL_INDIAN_COTTON_PARAMETER_COLUMNS);
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [rows, setRows] = useState<TrendReportRow[]>([]);
@@ -156,12 +128,13 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
   const [selectedStations, setSelectedStations] = useState<string[]>([]);
   const [showStationMergeDialog, setShowStationMergeDialog] = useState(false);
   const [parentStation, setParentStation] = useState("");
+  const [correctedStation, setCorrectedStation] = useState("");
   const [mergingStations, setMergingStations] = useState(false);
   const [stationMergeError, setStationMergeError] = useState("");
   const [stationMergeNotice, setStationMergeNotice] = useState("");
   const pageSize = 100;
 
-  const availableParameterColumns: string[] = PARAMETER_GROUPS
+  const availableParameterColumns: string[] = INDIAN_COTTON_PARAMETER_GROUPS
     .filter((group) => selectedGroups.includes(group.key))
     .flatMap((group) => group.columns);
   const visibleColumns = availableParameterColumns.filter((column) => selectedParameters.includes(column));
@@ -287,11 +260,59 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
     }
   };
 
+  const correctSelectedStation = async () => {
+    const stationValue = selectedStations[0];
+    const nextStation = correctedStation.trim();
+    if (!stationValue || !nextStation || stationValue === nextStation) return;
+
+    setMergingStations(true);
+    setStationMergeError("");
+    setStationMergeNotice("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/station-correct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stationValue, correctedStation: nextStation }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to correct station spelling.");
+      }
+
+      setStationMergeNotice(
+        `Corrected "${stationValue}" to "${nextStation}" across ${result.updatedRows.toLocaleString()} result rows.`,
+      );
+      setSelectedStations([]);
+      setCorrectedStation("");
+      setShowStationMergeDialog(false);
+      setSelectedFilters((current) => {
+        const stationFilters = current.STATION || [];
+        if (!stationFilters.includes(stationValue)) return current;
+        return {
+          ...current,
+          STATION: [
+            ...new Set([
+              ...stationFilters.filter((station) => station !== stationValue),
+              nextStation,
+            ]),
+          ],
+        };
+      });
+      setRetryCount((current) => current + 1);
+      void fetchFilterOptions();
+    } catch (error) {
+      console.error("Indian cotton station spelling correction failed:", error);
+      setStationMergeError(error instanceof Error ? error.message : "Failed to correct station spelling.");
+    } finally {
+      setMergingStations(false);
+    }
+  };
+
   const changeGroups = (values: string[]) => {
-    const previousAvailableColumns: string[] = PARAMETER_GROUPS
+    const previousAvailableColumns: string[] = INDIAN_COTTON_PARAMETER_GROUPS
       .filter((group) => selectedGroups.includes(group.key))
       .flatMap((group) => group.columns);
-    const nextAvailableColumns: string[] = PARAMETER_GROUPS
+    const nextAvailableColumns: string[] = INDIAN_COTTON_PARAMETER_GROUPS
       .filter((group) => values.includes(group.key))
       .flatMap((group) => group.columns);
 
@@ -386,10 +407,10 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
             <span className="mb-2 block text-sm font-bold text-gray-700">Parameter Groups</span>
             <MultiSelectDropdown
               label="Choose parameter groups"
-              options={PARAMETER_GROUPS.map((group) => group.label)}
-              selectedValues={PARAMETER_GROUPS.filter((group) => selectedGroups.includes(group.key)).map((group) => group.label)}
+              options={INDIAN_COTTON_PARAMETER_GROUPS.map((group) => group.label)}
+              selectedValues={INDIAN_COTTON_PARAMETER_GROUPS.filter((group) => selectedGroups.includes(group.key)).map((group) => group.label)}
               onChange={(labels) => changeGroups(
-                PARAMETER_GROUPS.filter((group) => labels.includes(group.label)).map((group) => group.key),
+                INDIAN_COTTON_PARAMETER_GROUPS.filter((group) => labels.includes(group.label)).map((group) => group.key),
               )}
             />
           </div>
@@ -421,7 +442,7 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
         </p>
       )}
 
-      {selectedFirstColumn === "STATION" && selectedStations.length >= 2 && (
+      {selectedFirstColumn === "STATION" && selectedStations.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
           <span className="text-sm font-semibold text-amber-900">
             {selectedStations.length} station rows selected
@@ -430,13 +451,14 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
             type="button"
             onClick={() => {
               setParentStation("");
+              setCorrectedStation(selectedStations.length === 1 ? selectedStations[0] : "");
               setStationMergeError("");
               setShowStationMergeDialog(true);
             }}
             disabled={loadingRows}
             className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Merge selected stations
+            {selectedStations.length === 1 ? "Correct spelling" : "Merge selected stations"}
           </button>
         </div>
       )}
@@ -493,8 +515,8 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
                         checked={isSelectedStation}
                         onChange={() => toggleStation(row.firstColumn)}
                         disabled={loadingRows || isUnspecifiedStation}
-                        aria-label={`Select station ${row.firstColumn} for merging`}
-                        title={isUnspecifiedStation ? "Unspecified station cannot be merged." : undefined}
+                        aria-label={`Select station ${row.firstColumn} for spelling correction or merge`}
+                        title={isUnspecifiedStation ? "Unspecified station cannot be changed." : undefined}
                         className="h-4 w-4 cursor-pointer accent-amber-700 disabled:cursor-not-allowed"
                       />
                     </td>
@@ -543,10 +565,12 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
           >
             <div className="border-b border-gray-100 bg-gray-50 p-5">
               <h3 id="station-merge-title" className="text-lg font-bold text-gray-800">
-                Merge stations
+                {selectedStations.length === 1 ? "Correct station spelling" : "Merge stations"}
               </h3>
               <p className="mt-1 text-sm text-gray-600">
-                All Indian Cotton Results rows using the selected station names will be changed to the parent station.
+                {selectedStations.length === 1
+                  ? "All Indian Cotton Results rows using this station name will be updated."
+                  : "All Indian Cotton Results rows using the selected station names will be changed to the parent station."}
               </p>
             </div>
             <div className="space-y-4 p-5">
@@ -560,20 +584,33 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
                   ))}
                 </ul>
               </div>
-              <label className="block">
-                <span className="mb-1 block text-sm font-semibold text-gray-700">Parent station to keep</span>
-                <select
-                  value={parentStation}
-                  onChange={(event) => setParentStation(event.target.value)}
-                  disabled={mergingStations}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
-                >
-                  <option value="">Choose parent station</option>
-                  {selectedStations.map((station) => (
-                    <option key={station} value={station}>{station}</option>
-                  ))}
-                </select>
-              </label>
+              {selectedStations.length === 1 ? (
+                <label className="block">
+                  <span className="mb-1 block text-sm font-semibold text-gray-700">Corrected station name</span>
+                  <input
+                    type="text"
+                    value={correctedStation}
+                    onChange={(event) => setCorrectedStation(event.target.value)}
+                    disabled={mergingStations}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+                  />
+                </label>
+              ) : (
+                <label className="block">
+                  <span className="mb-1 block text-sm font-semibold text-gray-700">Parent station to keep</span>
+                  <select
+                    value={parentStation}
+                    onChange={(event) => setParentStation(event.target.value)}
+                    disabled={mergingStations}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+                  >
+                    <option value="">Choose parent station</option>
+                    {selectedStations.map((station) => (
+                      <option key={station} value={station}>{station}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {stationMergeError && (
                 <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                   {stationMergeError}
@@ -591,11 +628,23 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
               </button>
               <button
                 type="button"
-                onClick={() => void mergeSelectedStations()}
-                disabled={!parentStation || mergingStations}
+                onClick={() => {
+                  if (selectedStations.length === 1) void correctSelectedStation();
+                  else void mergeSelectedStations();
+                }}
+                disabled={
+                  mergingStations
+                  || (selectedStations.length === 1
+                    ? !correctedStation.trim() || correctedStation.trim() === selectedStations[0]
+                    : !parentStation)
+                }
                 className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {mergingStations ? "Applying..." : "Apply"}
+                {mergingStations
+                  ? "Applying..."
+                  : selectedStations.length === 1
+                    ? "Update spelling"
+                    : "Apply merge"}
               </button>
             </div>
           </div>
