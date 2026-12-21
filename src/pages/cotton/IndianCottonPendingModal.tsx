@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 
 export type IndianCottonStatusKey = "pendingResults" | "trashMoisture" | "probeMoisture" | "afis";
@@ -121,6 +122,39 @@ export default function IndianCottonPendingModal({
   }, [bargains]);
 
   const selectedCategory = categories.find((category) => category.key === selectedCategoryKey) ?? null;
+
+  const downloadExcel = () => {
+    const bargainsToExport = selectedCategory?.bargains ?? bargains;
+    setError("");
+    setMessage("");
+
+    try {
+      const rows = bargainsToExport.map((bargain, index) => ({
+        Index: index + 1,
+        BARGAINNO: bargain.bargainNo,
+        Category: bargain.category,
+        "Category Type": bargain.categoryType,
+        "Pending Fields": bargain.missingFields.join(", "),
+        "Pending Field Count": bargain.missingFields.length,
+      }));
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: ["Index", "BARGAINNO", "Category", "Category Type", "Pending Fields", "Pending Field Count"],
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Results");
+      const categoryName = selectedCategory
+        ? `_${selectedCategory.category}_${selectedCategory.categoryType}`.replace(/[^a-z0-9_-]+/gi, "_")
+        : "";
+      XLSX.writeFile(
+        workbook,
+        `indian_cotton_${status}${categoryName}_${cropYear || new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
+      setMessage(`Exported ${bargainsToExport.length} bargains to Excel.`);
+    } catch (downloadError) {
+      console.error("Failed to download Indian cotton pending results:", downloadError);
+      setError(downloadError instanceof Error ? downloadError.message : "Failed to download the Excel file.");
+    }
+  };
 
   const loadBargains = useCallback(async () => {
     setLoading(true);
@@ -373,15 +407,25 @@ export default function IndianCottonPendingModal({
           </div>
         )}
 
-        {!selectedBargain && !selectedCategory && (
-          <div className="flex justify-end border-t border-gray-100 bg-gray-50 p-4">
+        {!selectedBargain && (
+          <div className="flex justify-between border-t border-gray-100 bg-gray-50 p-4">
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg px-5 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+              onClick={downloadExcel}
+              disabled={loading || (selectedCategory?.bargains.length ?? bargains.length) === 0}
+              className="rounded-lg bg-green-700 px-5 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Close
+              Download Excel
             </button>
+            {!selectedCategory && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg px-5 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+              >
+                Close
+              </button>
+            )}
           </div>
         )}
       </div>

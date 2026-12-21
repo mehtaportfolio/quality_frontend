@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 
 const KEY_COLUMN = "BARGAINNO";
+const ARRIVAL_DATE_COLUMN = "Arrival date";
 const NUMERIC_COLUMNS = new Set([
   "Original Stock",
   "Stock",
@@ -34,7 +35,7 @@ const NUMERIC_COLUMNS = new Set([
   "IFC%",
   "MAT RATIO",
 ]);
-const DATE_COLUMNS = new Set(["Arrival date", "Testing Date", "Afis Testing   Date"]);
+const DATE_COLUMNS = new Set([ARRIVAL_DATE_COLUMN, "Testing Date", "Afis Testing   Date"]);
 const isBlank = (value: unknown) =>
   value === null || value === undefined || (typeof value === "string" && value.trim() === "");
 
@@ -168,19 +169,23 @@ export default function IndianCottonColumnUpdaterModal({
         return;
       }
 
-      const headers = [KEY_COLUMN, ...requestedColumns];
+      const worksheetColumns = requestedColumns.includes(ARRIVAL_DATE_COLUMN)
+        ? requestedColumns
+        : [ARRIVAL_DATE_COLUMN, ...requestedColumns];
+      const headers = [KEY_COLUMN, ...worksheetColumns];
       const templateRecords = records as ColumnUpdaterTemplateRecord[];
       const worksheet = XLSX.utils.aoa_to_sheet([
         headers,
         ...templateRecords.map((record) => [
           record.bargainNo,
-          ...requestedColumns.map((column: string) => record.values[column] ?? ""),
+          ...worksheetColumns.map((column) => record.values[column] ?? ""),
         ]),
       ]);
       const instructions = XLSX.utils.aoa_to_sheet([
         ["Indian Cotton Results Column Updater Instructions"],
         ["Keep BARGAINNO and all column headers unchanged."],
         ["Current values are included for every bargain. Edit selected columns as needed."],
+        ["Arrival date is included for reference; it is updated only if selected under Columns to update."],
         ["Blank cells are ignored; nonblank values replace the current values."],
         ["Enter dates in YYYY-MM-DD format and numeric fields as numbers."],
       ]);
@@ -223,7 +228,10 @@ export default function IndianCottonColumnUpdaterModal({
       const worksheet = workbook.Sheets[firstSheetName];
       const headerRows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, blankrows: false });
       const headers = headerRows[0]?.map((header) => String(header ?? "")) ?? [];
-      const expectedHeaders = [KEY_COLUMN, ...templateColumns];
+      const worksheetColumns = templateColumns.includes(ARRIVAL_DATE_COLUMN)
+        ? templateColumns
+        : [ARRIVAL_DATE_COLUMN, ...templateColumns];
+      const expectedHeaders = [KEY_COLUMN, ...worksheetColumns];
       if (new Set(headers).size !== headers.length || headers.join("\u0000") !== expectedHeaders.join("\u0000")) {
         throw new Error("The uploaded file must use the downloaded template's BARGAINNO and selected column headers.");
       }

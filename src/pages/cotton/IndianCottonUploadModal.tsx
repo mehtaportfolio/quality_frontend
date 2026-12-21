@@ -95,7 +95,6 @@ const HVI_COLUMNS = [
   "Rd",
   "B",
   "CG",
-  "Testing Date",
 ] as const;
 
 const TRASH_MOISTURE_COLUMNS = ["Probe Moisture", "MC", "TRASH%"] as const;

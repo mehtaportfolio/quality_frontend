@@ -1,10 +1,26 @@
 import { useEffect, useState } from "react";
 import { API_BASE_URL } from "../../config";
-import { INDIAN_COTTON_PARAMETER_GROUPS } from "./indianCottonReportConfig";
+import {
+  formatIndianCottonNumericValue,
+  INDIAN_COTTON_PARAMETER_GROUPS,
+  matchesIndianCottonQualityBounds,
+  matchesIndianCottonQualityThreshold,
+  type IndianCottonQualityLimit,
+} from "./indianCottonReportConfig";
 
 interface CategoryTypeOption {
   category: string;
   categoryType: string;
+}
+
+const ALL_CATEGORY_TYPE_PAIRS = "__all_category_type_pairs__";
+
+type AnalysisDateColumn = "Arrival date" | "Testing Date";
+
+interface AnalysisDateFilter {
+  column: AnalysisDateColumn;
+  from: string;
+  to: string;
 }
 
 interface AnalysisRow {
@@ -28,14 +44,6 @@ interface ParameterSummary {
   totalBales: number;
 }
 
-interface CottonQualityLimit {
-  parameter_name: string;
-  condition_operator: "<" | "<=" | ">" | ">=";
-  threshold: number;
-  is_active: boolean | null;
-  category: string | null;
-}
-
 const SUMMARY_ROWS = [
   { key: "average", label: "Average", className: "bg-sky-50 text-sky-900" },
   { key: "min", label: "Min", className: "bg-emerald-50 text-emerald-900" },
@@ -47,17 +55,102 @@ function pairKey(option: CategoryTypeOption): string {
   return JSON.stringify([option.category, option.categoryType]);
 }
 
-function matchesLimit(value: number, limit: CottonQualityLimit): boolean {
-  switch (limit.condition_operator) {
-    case "<":
-      return value < limit.threshold;
-    case "<=":
-      return value <= limit.threshold;
-    case ">":
-      return value > limit.threshold;
-    case ">=":
-      return value >= limit.threshold;
-  }
+function CategoryTypeMultiSelect({
+  options,
+  selectedKeys,
+  onChange,
+}: {
+  options: CategoryTypeOption[];
+  selectedKeys: string[];
+  onChange: (keys: string[]) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const allSelected = selectedKeys.includes(ALL_CATEGORY_TYPE_PAIRS)
+    || (options.length > 0 && options.every((option) => selectedKeys.includes(pairKey(option))));
+  const selectedCount = allSelected ? options.length : selectedKeys.length;
+  const matchingOptions = options.filter((option) =>
+    `${option.category} ${option.categoryType}`.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const toggleAll = () => onChange(allSelected ? [] : [ALL_CATEGORY_TYPE_PAIRS]);
+  const toggleOption = (option: CategoryTypeOption) => {
+    const next = new Set(allSelected ? options.map(pairKey) : selectedKeys);
+    const key = pairKey(option);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    onChange(next.size === options.length ? [ALL_CATEGORY_TYPE_PAIRS] : [...next]);
+  };
+
+  return (
+    <div className="relative min-w-64 text-sm">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-label="Choose category and type filters"
+        onClick={() => setIsOpen((open) => !open)}
+        className="flex w-full items-center justify-between gap-3 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-gray-700"
+      >
+        <span>
+          {allSelected
+            ? "All"
+            : selectedCount > 0
+              ? `${selectedCount} selected`
+              : "Select category + type"}
+        </span>
+        <span aria-hidden="true">{isOpen ? "▲" : "▼"}</span>
+      </button>
+      {isOpen && (
+        <div className="absolute z-20 mt-1 max-h-80 w-full overflow-hidden rounded-lg border border-gray-300 bg-white shadow-lg">
+          <div className="border-b border-gray-200 p-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search category and type options"
+              placeholder="Search..."
+              className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+            />
+          </div>
+          <div className="max-h-64 overflow-y-auto p-2">
+            <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 font-semibold text-gray-800 hover:bg-gray-50">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleAll}
+                className="rounded border-gray-300 text-red-700 focus:ring-red-600"
+              />
+              All
+            </label>
+            {matchingOptions.map((option) => {
+              const key = pairKey(option);
+              return (
+                <label key={key} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-gray-700 hover:bg-gray-50">
+                  <input
+                    type="checkbox"
+                    checked={allSelected || selectedKeys.includes(key)}
+                    onChange={() => toggleOption(option)}
+                    className="rounded border-gray-300 text-red-700 focus:ring-red-600"
+                  />
+                  <span>{option.category} — {option.categoryType}</span>
+                </label>
+              );
+            })}
+            {matchingOptions.length === 0 && (
+              <p className="px-2 py-3 text-center text-xs text-gray-500">No matching category + type values.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function addAnalysisDateFilter(query: URLSearchParams, dateFilter: AnalysisDateFilter | null) {
+  if (!dateFilter) return;
+  query.set("dateColumn", dateFilter.column);
+  query.set("dateFrom", dateFilter.from);
+  query.set("dateTo", dateFilter.to);
 }
 
 function formatStat(value: number | null | undefined): string {
@@ -77,10 +170,18 @@ export default function IndianCottonAnalysis({
   year: string;
   limitsRefreshKey: number;
 }) {
-  const [selectedPairKey, setSelectedPairKey] = useState("");
+  const [selectedPairKeys, setSelectedPairKeys] = useState<string[]>([]);
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<string[]>([]);
-  const [appliedPair, setAppliedPair] = useState<CategoryTypeOption | null>(null);
+  const [appliedPairSelection, setAppliedPairSelection] = useState<{
+    pairs: CategoryTypeOption[];
+    all: boolean;
+  } | null>(null);
   const [appliedGroupKeys, setAppliedGroupKeys] = useState<string[]>([]);
+  const [draftDateColumn, setDraftDateColumn] = useState<AnalysisDateColumn>("Arrival date");
+  const [draftDateFrom, setDraftDateFrom] = useState("");
+  const [draftDateTo, setDraftDateTo] = useState("");
+  const [dateFilter, setDateFilter] = useState<AnalysisDateFilter | null>(null);
+  const [dateFilterError, setDateFilterError] = useState("");
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<AnalysisRow[]>([]);
   const [totalRows, setTotalRows] = useState(0);
@@ -89,16 +190,16 @@ export default function IndianCottonAnalysis({
   const [parameterSummary, setParameterSummary] = useState<ParameterSummary | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState("");
-  const [limits, setLimits] = useState<CottonQualityLimit[]>([]);
+  const [limits, setLimits] = useState<IndianCottonQualityLimit[]>([]);
   const [limitsError, setLimitsError] = useState("");
 
   const categoryPairs = Array.from(
     new Map(categoryTypeOptions.map((option) => [pairKey(option), option])).values(),
   );
-  const selectedPair = categoryPairs.find((option) => pairKey(option) === selectedPairKey) || null;
   const appliedParameters = INDIAN_COTTON_PARAMETER_GROUPS
     .filter((group) => appliedGroupKeys.includes(group.key))
     .flatMap((group) => group.columns);
+  const appliedCategories = new Set(appliedPairSelection?.pairs.map((option) => option.category) ?? []);
 
   useEffect(() => {
     let active = true;
@@ -125,7 +226,7 @@ export default function IndianCottonAnalysis({
   }, [limitsRefreshKey]);
 
   useEffect(() => {
-    if (!appliedPair) {
+    if (!appliedPairSelection) {
       setRows([]);
       setTotalRows(0);
       return;
@@ -136,16 +237,16 @@ export default function IndianCottonAnalysis({
       setLoadingRows(true);
       setRowsError("");
       try {
-        const filters = {
-          Category: [appliedPair.category],
-          "Category Type": [appliedPair.categoryType],
-        };
         const query = new URLSearchParams({
           page: String(page),
           pageSize: "100",
-          filters: JSON.stringify(filters),
+          filters: JSON.stringify({}),
           numericFilters: "{}",
         });
+        if (!appliedPairSelection.all) {
+          query.set("categoryTypePairs", JSON.stringify(appliedPairSelection.pairs));
+        }
+        addAnalysisDateFilter(query, dateFilter);
         if (year) query.set("year", year);
         const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
         const result = await response.json();
@@ -167,10 +268,10 @@ export default function IndianCottonAnalysis({
     return () => {
       active = false;
     };
-  }, [appliedPair, page, year]);
+  }, [appliedPairSelection, dateFilter, page, year]);
 
   useEffect(() => {
-    if (!appliedPair) {
+    if (!appliedPairSelection) {
       setParameterSummary(null);
       return;
     }
@@ -180,14 +281,14 @@ export default function IndianCottonAnalysis({
       setLoadingSummary(true);
       setSummaryError("");
       try {
-        const filters = {
-          Category: [appliedPair.category],
-          "Category Type": [appliedPair.categoryType],
-        };
         const query = new URLSearchParams({
-          filters: JSON.stringify(filters),
+          filters: JSON.stringify({}),
           numericFilters: "{}",
         });
+        if (!appliedPairSelection.all) {
+          query.set("categoryTypePairs", JSON.stringify(appliedPairSelection.pairs));
+        }
+        addAnalysisDateFilter(query, dateFilter);
         if (year) query.set("year", year);
         const response = await fetch(
           `${API_BASE_URL}/api/indian-cotton-results/report/parameter-summary?${query.toString()}`,
@@ -210,59 +311,77 @@ export default function IndianCottonAnalysis({
     return () => {
       active = false;
     };
-  }, [appliedPair, year]);
+  }, [appliedPairSelection, dateFilter, year]);
 
   const applyFilters = () => {
-    if (!selectedPair || selectedGroupKeys.length === 0) return;
+    if (selectedPairKeys.length === 0 || selectedGroupKeys.length === 0) return;
+    const all = selectedPairKeys.includes(ALL_CATEGORY_TYPE_PAIRS);
+    const pairs = all
+      ? categoryPairs
+      : categoryPairs.filter((option) => selectedPairKeys.includes(pairKey(option)));
     setPage(1);
-    setAppliedPair(selectedPair);
+    setAppliedPairSelection({ pairs, all });
     setAppliedGroupKeys(selectedGroupKeys);
   };
 
-  const selectedCategory = appliedPair?.category;
+  const applyDateFilter = () => {
+    if (!draftDateFrom || !draftDateTo) {
+      setDateFilterError("Choose both a start date and an end date.");
+      return;
+    }
+    if (draftDateFrom > draftDateTo) {
+      setDateFilterError("The start date must be on or before the end date.");
+      return;
+    }
+    setPage(1);
+    setDateFilter({ column: draftDateColumn, from: draftDateFrom, to: draftDateTo });
+    setDateFilterError("");
+  };
+
+  const clearDateFilter = () => {
+    setDraftDateFrom("");
+    setDraftDateTo("");
+    setDateFilter(null);
+    setDateFilterError("");
+    setPage(1);
+  };
 
   return (
     <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-      <button
-        type="button"
-        onClick={onBack}
-        className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
-      >
-        Back to Long Term Report
-      </button>
-
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-gray-800">Analysis</h2>
           <p className="mt-1 text-sm text-gray-500">
-            Filter a category and type to review results and configured quality limits.
+            Filter one or more category + type pairs to review results and configured quality limits.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenLimits}
-          className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
-        >
-          Limits
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={onOpenLimits}
+            className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
+          >
+            Limits
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 lg:grid-cols-[minmax(16rem,1fr)_2fr_auto] lg:items-end">
-        <label className="text-sm font-semibold text-gray-700">
-          Category + Type
-          <select
-            value={selectedPairKey}
-            onChange={(event) => setSelectedPairKey(event.target.value)}
-            className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal"
-          >
-            <option value="">Select a category + type</option>
-            {categoryPairs.map((option) => (
-              <option key={pairKey(option)} value={pairKey(option)}>
-                {option.category} — {option.categoryType}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div>
+          <label className="mb-1 block text-sm font-semibold text-gray-700">Category + Type</label>
+          <CategoryTypeMultiSelect
+            options={categoryPairs}
+            selectedKeys={selectedPairKeys}
+            onChange={setSelectedPairKeys}
+          />
+        </div>
 
         <fieldset>
           <legend className="mb-2 text-sm font-semibold text-gray-700">Parameter groups</legend>
@@ -288,11 +407,70 @@ export default function IndianCottonAnalysis({
         <button
           type="button"
           onClick={applyFilters}
-          disabled={!selectedPair || selectedGroupKeys.length === 0 || loadingRows}
+          disabled={selectedPairKeys.length === 0 || selectedGroupKeys.length === 0 || loadingRows}
           className="rounded-lg bg-red-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Apply
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+        <label className="min-w-44">
+          <span className="mb-1 block text-sm font-semibold text-gray-700">Date field</span>
+          <select
+            value={draftDateColumn}
+            onChange={(event) => setDraftDateColumn(event.target.value as AnalysisDateColumn)}
+            aria-label="Choose analysis date field"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+          >
+            <option value="Arrival date">Arrival date</option>
+            <option value="Testing Date">Testing Date</option>
+          </select>
+        </label>
+        <label>
+          <span className="mb-1 block text-sm font-semibold text-gray-700">From</span>
+          <input
+            type="date"
+            value={draftDateFrom}
+            onChange={(event) => setDraftDateFrom(event.target.value)}
+            aria-label="Analysis start date"
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+          />
+        </label>
+        <label>
+          <span className="mb-1 block text-sm font-semibold text-gray-700">To</span>
+          <input
+            type="date"
+            value={draftDateTo}
+            onChange={(event) => setDraftDateTo(event.target.value)}
+            aria-label="Analysis end date"
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={applyDateFilter}
+          disabled={loadingRows || !draftDateFrom || !draftDateTo}
+          className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Apply date filter
+        </button>
+        <button
+          type="button"
+          onClick={clearDateFilter}
+          disabled={!dateFilter && !draftDateFrom && !draftDateTo}
+          className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Clear dates
+        </button>
+        {dateFilter && (
+          <p className="w-full text-xs text-gray-600">
+            Applied: {dateFilter.column} from {dateFilter.from} to {dateFilter.to}
+          </p>
+        )}
+        {dateFilterError && (
+          <p role="alert" className="w-full text-sm text-red-700">{dateFilterError}</p>
+        )}
       </div>
 
       {limitsError && (
@@ -340,36 +518,52 @@ export default function IndianCottonAnalysis({
                 {appliedParameters.map((column) => {
                   const rawValue = row[column];
                   const numericValue = typeof rawValue === "number" ? rawValue : Number(rawValue);
-                  const hasMatchingLimit = Number.isFinite(numericValue) && limits.some((limit) =>
-                    limit.parameter_name === column
-                    && limit.is_active !== false
-                    && (!limit.category || limit.category === selectedCategory)
-                    && matchesLimit(numericValue, limit),
+                  const matchingLimits = rawValue !== null
+                    && rawValue !== undefined
+                    && rawValue !== ""
+                    && Number.isFinite(numericValue)
+                    ? limits.filter((limit) =>
+                      limit.parameter_name === column
+                      && limit.is_active !== false
+                      && (!limit.category || appliedCategories.has(limit.category)),
+                    )
+                    : [];
+                  const hasMatchingBounds = matchingLimits.some((limit) =>
+                    matchesIndianCottonQualityBounds(numericValue, limit),
+                  );
+                  const hasMatchingThreshold = matchingLimits.some((limit) =>
+                    matchesIndianCottonQualityThreshold(numericValue, limit),
                   );
                   return (
                     <td
                       key={column}
-                      title={hasMatchingLimit ? "Matches a configured quality limit" : undefined}
+                      title={hasMatchingBounds
+                        ? "Outside configured min/max limits"
+                        : hasMatchingThreshold ? "Matches a configured quality threshold" : undefined}
                       className={`whitespace-nowrap border-r border-gray-100 px-3 py-2 ${
-                        hasMatchingLimit ? "bg-yellow-200 font-bold text-red-700" : "text-gray-700"
+                        hasMatchingBounds
+                          ? "bg-red-700 font-bold text-white"
+                          : hasMatchingThreshold ? "bg-yellow-200 font-bold text-red-700" : "text-gray-700"
                       }`}
                     >
                       {rawValue === null || rawValue === undefined || rawValue === ""
                         ? "—"
-                        : String(rawValue)}
+                        : column === "CG"
+                          ? String(rawValue)
+                          : formatIndianCottonNumericValue(rawValue)}
                     </td>
                   );
                 })}
               </tr>
             ))}
-            {!appliedPair && (
+            {!appliedPairSelection && (
               <tr>
                 <td colSpan={appliedParameters.length + 4} className="px-4 py-8 text-center text-sm text-gray-500">
-                  Choose a category + type and at least one parameter group, then click Apply.
+                  Choose one or more category + type values and at least one parameter group, then click Apply.
                 </td>
               </tr>
             )}
-            {appliedPair && !loadingRows && !rowsError && rows.length === 0 && (
+            {appliedPairSelection && !loadingRows && !rowsError && rows.length === 0 && (
               <tr>
                 <td colSpan={appliedParameters.length + 4} className="px-4 py-8 text-center text-sm text-gray-500">
                   No matching results found.
@@ -381,7 +575,7 @@ export default function IndianCottonAnalysis({
         {loadingRows && <p className="px-4 py-8 text-center text-sm text-gray-500">Loading analysis results...</p>}
       </div>
 
-      {appliedPair && (
+      {appliedPairSelection && (
         <>
           <div className="flex items-center justify-between gap-3 text-sm">
             <span className="text-gray-500">
@@ -414,7 +608,7 @@ export default function IndianCottonAnalysis({
               <div>
                 <h3 className="font-bold text-gray-800">Parameter Summary</h3>
                 <p className="mt-1 text-xs text-gray-500">
-                  Statistics across all matching {appliedPair.category} — {appliedPair.categoryType} rows.
+                  Statistics across all matching selected category + type rows.
                 </p>
               </div>
               {loadingSummary && <span className="text-xs font-medium text-gray-500">Calculating...</span>}

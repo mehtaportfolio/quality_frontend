@@ -8,6 +8,8 @@ interface CottonQualityLimit {
   parameter_name: string;
   condition_operator: ConditionOperator;
   threshold: number;
+  min_limit: number | null;
+  max_limit: number | null;
   is_active: boolean | null;
   created_at: string | null;
   category: string | null;
@@ -17,6 +19,8 @@ interface CottonQualityLimitDraft {
   parameter_name: string;
   condition_operator: ConditionOperator;
   threshold: string;
+  min_limit: string;
+  max_limit: string;
   is_active: boolean;
   category: string;
 }
@@ -25,6 +29,8 @@ const EMPTY_DRAFT: CottonQualityLimitDraft = {
   parameter_name: "",
   condition_operator: "<",
   threshold: "",
+  min_limit: "",
+  max_limit: "",
   is_active: true,
   category: "",
 };
@@ -81,6 +87,8 @@ export default function IndianCottonLimits({
       parameter_name: limit.parameter_name,
       condition_operator: limit.condition_operator,
       threshold: String(limit.threshold),
+      min_limit: limit.min_limit === null ? "" : String(limit.min_limit),
+      max_limit: limit.max_limit === null ? "" : String(limit.max_limit),
       is_active: limit.is_active !== false,
       category: limit.category || "",
     });
@@ -91,8 +99,21 @@ export default function IndianCottonLimits({
   const saveLimit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const threshold = Number(draft.threshold);
+    const minLimit = draft.min_limit.trim() === "" ? null : Number(draft.min_limit);
+    const maxLimit = draft.max_limit.trim() === "" ? null : Number(draft.max_limit);
     if (!draft.parameter_name.trim() || draft.threshold.trim() === "" || !Number.isFinite(threshold)) {
       setError("Enter a parameter name and a valid numeric threshold.");
+      return;
+    }
+    if (
+      (minLimit !== null && !Number.isFinite(minLimit))
+      || (maxLimit !== null && !Number.isFinite(maxLimit))
+    ) {
+      setError("Minimum and maximum limits must be valid numbers.");
+      return;
+    }
+    if (minLimit !== null && maxLimit !== null && minLimit > maxLimit) {
+      setError("Minimum limit cannot be greater than maximum limit.");
       return;
     }
 
@@ -111,6 +132,8 @@ export default function IndianCottonLimits({
             parameter_name: draft.parameter_name.trim(),
             condition_operator: draft.condition_operator,
             threshold,
+            min_limit: minLimit,
+            max_limit: maxLimit,
             is_active: draft.is_active,
             category: draft.category.trim() || null,
           }),
@@ -189,7 +212,7 @@ export default function IndianCottonLimits({
             </button>
           )}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="text-sm font-medium text-gray-700">
             Parameter name
             <select
@@ -243,6 +266,26 @@ export default function IndianCottonLimits({
               className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
             />
           </label>
+          <label className="text-sm font-medium text-gray-700">
+            Min limit
+            <input
+              type="number"
+              step="any"
+              value={draft.min_limit}
+              onChange={(event) => setDraft((current) => ({ ...current, min_limit: event.target.value }))}
+              className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+            />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Max limit
+            <input
+              type="number"
+              step="any"
+              value={draft.max_limit}
+              onChange={(event) => setDraft((current) => ({ ...current, max_limit: event.target.value }))}
+              className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+            />
+          </label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
@@ -284,6 +327,8 @@ export default function IndianCottonLimits({
               <th scope="col" className="px-4 py-3 font-semibold">Category</th>
               <th scope="col" className="px-4 py-3 font-semibold">Condition</th>
               <th scope="col" className="px-4 py-3 font-semibold">Threshold</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Min limit</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Max limit</th>
               <th scope="col" className="px-4 py-3 font-semibold">Status</th>
               <th scope="col" className="px-4 py-3 font-semibold">Action</th>
             </tr>
@@ -295,6 +340,8 @@ export default function IndianCottonLimits({
                 <td className="whitespace-nowrap px-4 py-3">{limit.category || "All categories"}</td>
                 <td className="whitespace-nowrap px-4 py-3">{limit.condition_operator}</td>
                 <td className="whitespace-nowrap px-4 py-3">{limit.threshold}</td>
+                <td className="whitespace-nowrap px-4 py-3">{limit.min_limit ?? "—"}</td>
+                <td className="whitespace-nowrap px-4 py-3">{limit.max_limit ?? "—"}</td>
                 <td className="whitespace-nowrap px-4 py-3">
                   <span className={limit.is_active === false
                     ? "rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600"
@@ -316,7 +363,7 @@ export default function IndianCottonLimits({
             ))}
             {!loading && !error && limits.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                   No quality parameter limits have been created.
                 </td>
               </tr>

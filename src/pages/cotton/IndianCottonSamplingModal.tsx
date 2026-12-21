@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 
 interface PendingSamplingBargain {
@@ -12,6 +13,8 @@ interface SamplingCategoryFilter {
   category: string;
   categoryType: string;
 }
+
+type SamplingSortColumn = "index" | "bargainNo" | "arrivalDate" | "category" | "categoryType" | "sampled";
 
 export default function IndianCottonSamplingModal({
   categoryFilter,
@@ -29,8 +32,42 @@ export default function IndianCottonSamplingModal({
   const [bargains, setBargains] = useState<PendingSamplingBargain[]>([]);
   const [loading, setLoading] = useState(true);
   const [markingBargainNo, setMarkingBargainNo] = useState<string | null>(null);
+  const [sortColumn, setSortColumn] = useState<SamplingSortColumn | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const sortedBargains = useMemo(() => {
+    const indexedBargains = bargains.map((bargain, index) => ({ bargain, index }));
+    if (!sortColumn) return indexedBargains;
+
+    return indexedBargains.sort((left, right) => {
+      if (sortColumn === "index") {
+        return (sortDirection === "asc" ? 1 : -1) * (left.index - right.index);
+      }
+
+      let comparison = 0;
+      if (sortColumn === "sampled") {
+        const leftStatus = markingBargainNo === left.bargain.bargainNo ? "Saving" : mode === "completed" ? "Done" : "No";
+        const rightStatus = markingBargainNo === right.bargain.bargainNo ? "Saving" : mode === "completed" ? "Done" : "No";
+        comparison = leftStatus.localeCompare(rightStatus);
+      } else {
+        const leftValue = left.bargain[sortColumn];
+        const rightValue = right.bargain[sortColumn];
+        if (sortColumn === "arrivalDate" && (!leftValue || !rightValue)) {
+          if (!leftValue && rightValue) return 1;
+          if (leftValue && !rightValue) return -1;
+        }
+        comparison = String(leftValue ?? "").localeCompare(String(rightValue ?? ""), undefined, {
+          numeric: sortColumn === "bargainNo",
+          sensitivity: "base",
+        });
+      }
+
+      return comparison === 0
+        ? left.index - right.index
+        : (sortDirection === "asc" ? 1 : -1) * comparison;
+    });
+  }, [bargains, markingBargainNo, mode, sortColumn, sortDirection]);
 
   const loadBargains = useCallback(async () => {
     setLoading(true);
@@ -69,6 +106,38 @@ export default function IndianCottonSamplingModal({
     void loadBargains();
   }, [loadBargains]);
 
+  const downloadExcel = () => {
+    setError("");
+    setMessage("");
+
+    try {
+      const rows = sortedBargains.map(({ bargain }, index) => ({
+        Index: index + 1,
+        BARGAINNO: bargain.bargainNo,
+        "Arrival date": bargain.arrivalDate || "—",
+        Category: bargain.category,
+        "Category Type": bargain.categoryType,
+        Sampled: "No",
+      }));
+      const worksheet = XLSX.utils.json_to_sheet(rows, {
+        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Sampled"],
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Sampling");
+      const categoryName = categoryFilter
+        ? `_${categoryFilter.category}_${categoryFilter.categoryType}`.replace(/[^a-z0-9_-]+/gi, "_")
+        : "";
+      XLSX.writeFile(
+        workbook,
+        `indian_cotton_pending_sampling${categoryName}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
+      setMessage("Pending sampling list downloaded.");
+    } catch (downloadError) {
+      console.error("Failed to download pending sampling list:", downloadError);
+      setError(downloadError instanceof Error ? downloadError.message : "Failed to download the Excel file.");
+    }
+  };
+
   const markSampled = async (bargainNo: string) => {
     setMarkingBargainNo(bargainNo);
     setError("");
@@ -95,6 +164,28 @@ export default function IndianCottonSamplingModal({
       setMarkingBargainNo(null);
     }
   };
+
+  const toggleSort = (column: SamplingSortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((current) => current === "asc" ? "desc" : "asc");
+    } else {
+      setSortColumn(column);
+      setSortDirection("asc");
+    }
+  };
+
+  const sortHeader = (column: SamplingSortColumn, label: string) => (
+    <button
+      type="button"
+      onClick={() => toggleSort(column)}
+      className="inline-flex items-center gap-1 font-bold hover:text-red-700 focus:outline-none focus:ring-2 focus:ring-red-300"
+    >
+      {label}
+      <span aria-hidden="true" className="text-gray-500">
+        {sortColumn === column ? (sortDirection === "asc" ? "↑" : "↓") : "↕"}
+      </span>
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
@@ -144,18 +235,33 @@ export default function IndianCottonSamplingModal({
             <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
               <thead className="sticky top-0 bg-gray-100">
                 <tr>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Index</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">BARGAINNO</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Arrival date</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700">Category Type</th>
-                  <th className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700">
-                    {mode === "completed" ? "Status" : "Sampled"}
+                  {([
+                    ["index", "Index"],
+                    ["bargainNo", "BARGAINNO"],
+                    ["arrivalDate", "Arrival date"],
+                    ["category", "Category"],
+                    ["categoryType", "Category Type"],
+                  ] as const).map(([column, label]) => (
+                    <th
+                      key={column}
+                      aria-sort={sortColumn === column ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}
+                      className="whitespace-nowrap border-b border-gray-200 px-3 py-3 font-bold text-gray-700"
+                    >
+                      {sortHeader(column, label)}
+                    </th>
+                  ))}
+                  <th
+                    aria-sort={sortColumn === "sampled" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}
+                    className="whitespace-nowrap border-b border-gray-200 px-3 py-3 text-center font-bold text-gray-700"
+                  >
+                    <span className="inline-flex justify-center">
+                      {sortHeader("sampled", mode === "completed" ? "Status" : "Sampled")}
+                    </span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {bargains.map((bargain, index) => {
+                {sortedBargains.map(({ bargain }, index) => {
                   const isSaving = markingBargainNo === bargain.bargainNo;
                   return (
                     <tr key={bargain.bargainNo} className="hover:bg-gray-50">
@@ -194,7 +300,17 @@ export default function IndianCottonSamplingModal({
           )}
         </div>
 
-        <div className="flex justify-end border-t border-gray-100 bg-gray-50 p-4">
+        <div className="flex justify-between border-t border-gray-100 bg-gray-50 p-4">
+          {mode === "pending" && (
+            <button
+              type="button"
+              onClick={downloadExcel}
+              disabled={loading || bargains.length === 0}
+              className="rounded-lg bg-green-700 px-5 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Download Excel
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

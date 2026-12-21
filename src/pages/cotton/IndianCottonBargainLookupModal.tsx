@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { API_BASE_URL } from "../../config";
+import { formatIndianCottonNumericValue } from "./indianCottonReportConfig";
 
 type BargainDetails = Record<string, unknown>;
 
@@ -46,9 +47,15 @@ function toInputValue(column: string, value: unknown): string {
 export default function IndianCottonBargainLookupModal({
   onClose,
   onDeleted,
+  onUpdated,
+  initialBargainNo,
+  startInEditMode = false,
 }: {
   onClose: () => void;
   onDeleted: () => void;
+  onUpdated?: () => void;
+  initialBargainNo?: string;
+  startInEditMode?: boolean;
 }) {
   const [bargainNoInput, setBargainNoInput] = useState("");
   const [bargainNo, setBargainNo] = useState("");
@@ -63,10 +70,9 @@ export default function IndianCottonBargainLookupModal({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const loadBargain = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const requestedBargainNo = bargainNoInput.trim();
-    if (!requestedBargainNo) {
+  const loadBargainByNo = useCallback(async (requestedBargainNo: string, enterEditing = false) => {
+    const trimmedBargainNo = requestedBargainNo.trim();
+    if (!trimmedBargainNo) {
       setError("Enter a bargain number.");
       return;
     }
@@ -77,9 +83,10 @@ export default function IndianCottonBargainLookupModal({
     setDetails(null);
     setEditing(false);
     setConfirmDelete(false);
+    setBargainNoInput(trimmedBargainNo);
     try {
       const response = await fetch(
-        `${API_BASE_URL}/api/indian-cotton-results/bargain/${encodeURIComponent(requestedBargainNo)}`,
+        `${API_BASE_URL}/api/indian-cotton-results/bargain/${encodeURIComponent(trimmedBargainNo)}`,
       );
       const result = await response.json();
       if (!response.ok || !result.success) {
@@ -92,16 +99,37 @@ export default function IndianCottonBargainLookupModal({
       setFormValues(
         Object.fromEntries(result.columns.map((column: string) => [column, toInputValue(column, result.data[column])])),
       );
+      setEditing(enterEditing);
     } catch (loadError) {
       console.error("Failed to load Indian cotton bargain details:", loadError);
       setError(loadError instanceof Error ? loadError.message : "Failed to load bargain details.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (initialBargainNo) void loadBargainByNo(initialBargainNo, startInEditMode);
+  }, [initialBargainNo, loadBargainByNo, startInEditMode]);
+
+  const loadBargain = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await loadBargainByNo(bargainNoInput);
   };
 
   const saveChanges = async () => {
     if (!details) return;
+    const changedValues = Object.fromEntries(
+      columns
+        .filter((column) => formValues[column] !== toInputValue(column, details[column]))
+        .map((column) => [column, formValues[column] ?? ""]),
+    );
+    if (Object.keys(changedValues).length === 0) {
+      setEditing(false);
+      setMessage("No changes to save.");
+      return;
+    }
+
     setSaving(true);
     setError("");
     setMessage("");
@@ -111,7 +139,7 @@ export default function IndianCottonBargainLookupModal({
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ values: formValues }),
+          body: JSON.stringify({ values: changedValues }),
         },
       );
       const result = await response.json();
@@ -125,7 +153,14 @@ export default function IndianCottonBargainLookupModal({
         Object.fromEntries(columns.map((column) => [column, toInputValue(column, result.data[column])])),
       );
       setEditing(false);
-      setMessage("Bargain details updated.");
+      setMessage(
+        result.arrivalRecordMissing
+          ? "Bargain details updated in Indian Cotton Results. No matching Cotton Arrival row was found, so it was not updated."
+          : result.arrivalUpdated
+            ? "Bargain details updated in both Indian Cotton Results and Cotton Arrival."
+            : "Bargain details updated in Indian Cotton Results.",
+      );
+      onUpdated?.();
     } catch (saveError) {
       console.error("Failed to update Indian cotton bargain:", saveError);
       setError(saveError instanceof Error ? saveError.message : "Failed to update bargain details.");
@@ -312,7 +347,11 @@ export default function IndianCottonBargainLookupModal({
                       {column}
                     </dt>
                     <dd className="mt-1 break-words text-sm font-medium text-gray-800">
-                      {value === null || value === undefined || value === "" ? "—" : String(value)}
+                      {value === null || value === undefined || value === ""
+                        ? "—"
+                        : NUMERIC_COLUMNS.has(column)
+                          ? formatIndianCottonNumericValue(value)
+                          : String(value)}
                     </dd>
                   </div>
                 );

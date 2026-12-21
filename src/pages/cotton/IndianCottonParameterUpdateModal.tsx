@@ -16,7 +16,6 @@ const PARAMETER_COLUMNS = [
   "Rd",
   "B",
   "CG",
-  "Testing Date",
   "CSP",
   "NEP CNT/G",
   "NEP(UM)",
