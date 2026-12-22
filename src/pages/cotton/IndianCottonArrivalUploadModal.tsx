@@ -21,7 +21,7 @@ const COLUMNS = [
 ] as const;
 
 const NUMERIC_COLUMNS = new Set(["Original Stock", "Stock", "Sno", "Kg/Bale"]);
-const VALID_BARGAIN_PREFIX = /^(?:2[5-9]|[3-9]\d)/;
+const VALID_BARGAIN_PREFIX = /^2[5-9]/;
 
 type UploadMessage = { text: string; type: "success" | "error" | "info" };
 
@@ -83,9 +83,9 @@ function mapArrivalRow(row: Record<string, unknown>, rowNumber: number) {
   }
 
   const bargainNo = String(mapped.BARGAINNO ?? "").trim();
-  const normalizedBargainNo = bargainNo.replace(/^0+(?=(?:2[5-9]|[3-9]\d))/, "");
+  const normalizedBargainNo = bargainNo.replace(/^0+(?=2[5-9])/, "");
   if (!VALID_BARGAIN_PREFIX.test(normalizedBargainNo)) {
-    throw new Error(`Row ${rowNumber}: BARGAINNO must start with a two-digit prefix from 25 through 99.`);
+    throw new Error(`Row ${rowNumber}: BARGAINNO must start with a two-digit prefix from 25 through 29.`);
   }
   mapped.BARGAINNO = normalizedBargainNo;
   return mapped;
@@ -107,8 +107,8 @@ export default function IndianCottonArrivalUploadModal({
     const instructions = XLSX.utils.aoa_to_sheet([
       ["Cotton Arrival Upload Instructions"],
       ["Fill in the Cotton Arrival worksheet and keep all column headers unchanged."],
-      ["BARGAINNO must start with a two-digit prefix from 25 through 99 and be unique within this upload."],
-      ["Leading zeroes before the prefix are removed automatically (for example, 026GJ123456 becomes 26GJ123456)."],
+      ["BARGAINNO must start with a two-digit prefix from 25 through 29 and be unique within this upload."],
+      ["Leading zeroes before a valid 25-29 prefix are removed automatically (for example, 026GJ123456 becomes 26GJ123456)."],
       ["Existing BARGAINNO records will be replaced by the uploaded row."],
       ["Enter Arrival date in YYYY-MM-DD format."],
       ["Enter numeric fields as numbers and leave empty values blank."],
@@ -239,7 +239,7 @@ export default function IndianCottonArrivalUploadModal({
           </label>
 
           <p className="text-center text-xs text-gray-500">
-            BARGAINNO must start with 25-99; any leading zero is removed automatically. Existing matching records are updated.
+            BARGAINNO must start with 25-29; leading zeroes before a valid prefix are removed automatically. Existing matching records are updated.
           </p>
         </div>
 

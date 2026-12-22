@@ -3,6 +3,13 @@ import { API_BASE_URL } from "../../config";
 import { formatIndianCottonNumericValue } from "./indianCottonReportConfig";
 
 type BargainDetails = Record<string, unknown>;
+type BargainDeleteTarget = "cotton_arrival" | "indian-cotton-results" | "both";
+
+const BARGAIN_DELETE_TARGETS: Array<{ value: BargainDeleteTarget; label: string }> = [
+  { value: "cotton_arrival", label: "Cotton Arrival table" },
+  { value: "indian-cotton-results", label: "Indian Cotton Results table" },
+  { value: "both", label: "Both tables" },
+];
 
 const NUMERIC_COLUMNS = new Set([
   "Original Stock",
@@ -64,6 +71,7 @@ export default function IndianCottonBargainLookupModal({
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BargainDeleteTarget | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -83,6 +91,7 @@ export default function IndianCottonBargainLookupModal({
     setDetails(null);
     setEditing(false);
     setConfirmDelete(false);
+    setDeleteTarget(null);
     setBargainNoInput(trimmedBargainNo);
     try {
       const response = await fetch(
@@ -170,12 +179,25 @@ export default function IndianCottonBargainLookupModal({
   };
 
   const deleteBargain = async () => {
+    if (!deleteTarget) {
+      setError("Choose which table to delete this bargain from.");
+      return;
+    }
+
     setDeleting(true);
     setError("");
     try {
       const response = await fetch(
         `${API_BASE_URL}/api/indian-cotton-results/bargain/${encodeURIComponent(bargainNo)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tables: deleteTarget === "both"
+              ? ["cotton_arrival", "indian-cotton-results"]
+              : [deleteTarget],
+          }),
+        },
       );
       const result = await response.json();
       if (!response.ok || !result.success) {
@@ -231,7 +253,10 @@ export default function IndianCottonBargainLookupModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setConfirmDelete(true);
+                  }}
                   aria-label="Delete bargain"
                   title="Delete bargain"
                   className="rounded-lg p-2 text-red-700 hover:bg-red-50"
@@ -271,7 +296,10 @@ export default function IndianCottonBargainLookupModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setConfirmDelete(true);
+                  }}
                   aria-label="Delete bargain"
                   title="Delete bargain"
                   className="rounded-lg p-2 text-red-700 hover:bg-red-50"
@@ -370,14 +398,35 @@ export default function IndianCottonBargainLookupModal({
             </p>
           )}
           {confirmDelete && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4">
-              <p className="text-sm font-medium text-red-800">
-                Delete bargain {bargainNo} from Indian Cotton Results? This cannot be undone.
-              </p>
-              <div className="flex gap-2">
+            <div className="mt-4 space-y-4 rounded-lg border border-red-200 bg-red-50 p-4">
+              <div>
+                <p className="text-sm font-medium text-red-800">
+                  Where should bargain {bargainNo} be deleted from? This cannot be undone.
+                </p>
+                <fieldset className="mt-3 space-y-2">
+                  <legend className="sr-only">Choose tables to delete the bargain from</legend>
+                  {BARGAIN_DELETE_TARGETS.map((option) => (
+                    <label key={option.value} className="flex items-center gap-2 text-sm text-gray-800">
+                      <input
+                        type="radio"
+                        name="bargain-delete-target"
+                        value={option.value}
+                        checked={deleteTarget === option.value}
+                        onChange={() => setDeleteTarget(option.value)}
+                        disabled={deleting}
+                      />
+                      {option.label}
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(false)}
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    setDeleteTarget(null);
+                  }}
                   disabled={deleting}
                   className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                 >
@@ -386,7 +435,7 @@ export default function IndianCottonBargainLookupModal({
                 <button
                   type="button"
                   onClick={() => void deleteBargain()}
-                  disabled={deleting}
+                  disabled={deleting || !deleteTarget}
                   className="rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                 >
                   {deleting ? "Deleting..." : "Delete"}

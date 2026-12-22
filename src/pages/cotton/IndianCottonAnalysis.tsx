@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import {
   formatIndianCottonNumericValue,
@@ -190,6 +191,8 @@ export default function IndianCottonAnalysis({
   const [parameterSummary, setParameterSummary] = useState<ParameterSummary | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const [limits, setLimits] = useState<IndianCottonQualityLimit[]>([]);
   const [limitsError, setLimitsError] = useState("");
 
@@ -313,6 +316,93 @@ export default function IndianCottonAnalysis({
     };
   }, [appliedPairSelection, dateFilter, year]);
 
+  const downloadExcel = async () => {
+    if (!appliedPairSelection || !parameterSummary) return;
+
+    setDownloadingExcel(true);
+    setDownloadError("");
+    try {
+      const exportPageSize = 250;
+      const fetchPage = async (requestedPage: number) => {
+        const query = new URLSearchParams({
+          page: String(requestedPage),
+          pageSize: String(exportPageSize),
+          filters: JSON.stringify({}),
+          numericFilters: "{}",
+        });
+        if (!appliedPairSelection.all) {
+          query.set("categoryTypePairs", JSON.stringify(appliedPairSelection.pairs));
+        }
+        addAnalysisDateFilter(query, dateFilter);
+        if (year) query.set("year", year);
+
+        const response = await fetch(`${API_BASE_URL}/api/indian-cotton-results/report?${query.toString()}`);
+        const result = await response.json();
+        if (!response.ok || !result.success || !Array.isArray(result.data)) {
+          throw new Error(result.error || "Failed to fetch analysis report data.");
+        }
+        return result as { data: AnalysisRow[]; totalRows: number };
+      };
+
+      const firstPage = await fetchPage(1);
+      const maxExcelRows = 1_048_575;
+      if (firstPage.totalRows > maxExcelRows) {
+        throw new Error(`The analysis report exceeds Excel's ${maxExcelRows.toLocaleString()}-row limit.`);
+      }
+
+      const exportRows = [...firstPage.data];
+      const totalPages = Math.ceil(firstPage.totalRows / exportPageSize);
+      for (let requestedPage = 2; requestedPage <= totalPages; requestedPage += 1) {
+        const result = await fetchPage(requestedPage);
+        exportRows.push(...result.data);
+      }
+
+      const detailHeaders = [
+        "Index No.",
+        "BARGAINNO",
+        "STATION",
+        "Testing Date",
+        ...appliedParameters,
+      ];
+      const detailsWorksheet = XLSX.utils.json_to_sheet(
+        exportRows.map((row, index) => ({
+          "Index No.": index + 1,
+          BARGAINNO: row.BARGAINNO ?? "",
+          STATION: row.STATION ?? "",
+          "Testing Date": row["Testing Date"] ?? "",
+          ...Object.fromEntries(appliedParameters.map((column) => [column, row[column] ?? ""])),
+        })),
+        { header: detailHeaders },
+      );
+
+      const summaryHeaders = ["Statistic", "Total Lots", "Total Bales", ...appliedParameters];
+      const summaryWorksheet = XLSX.utils.json_to_sheet(
+        SUMMARY_ROWS.map(({ key, label }) => ({
+          Statistic: label,
+          "Total Lots": parameterSummary.totalLots,
+          "Total Bales": parameterSummary.totalBales,
+          ...Object.fromEntries(
+            appliedParameters.map((column) => [column, parameterSummary.data[column]?.[key] ?? ""]),
+          ),
+        })),
+        { header: summaryHeaders },
+      );
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, detailsWorksheet, "Analysis Results");
+      XLSX.utils.book_append_sheet(workbook, summaryWorksheet, "Parameter Summary");
+      XLSX.writeFile(
+        workbook,
+        `indian_cotton_analysis_${year || new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
+    } catch (error) {
+      console.error("Failed to download Indian cotton analysis:", error);
+      setDownloadError(error instanceof Error ? error.message : "Failed to download the Excel file.");
+    } finally {
+      setDownloadingExcel(false);
+    }
+  };
+
   const applyFilters = () => {
     if (selectedPairKeys.length === 0 || selectedGroupKeys.length === 0) return;
     const all = selectedPairKeys.includes(ALL_CATEGORY_TYPE_PAIRS);
@@ -356,6 +446,14 @@ export default function IndianCottonAnalysis({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void downloadExcel()}
+            disabled={!appliedPairSelection || loadingRows || loadingSummary || Boolean(summaryError) || !parameterSummary || totalRows === 0 || downloadingExcel}
+            className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {downloadingExcel ? "Preparing Excel..." : "Excel"}
+          </button>
           <button
             type="button"
             onClick={onBack}
@@ -481,6 +579,9 @@ export default function IndianCottonAnalysis({
       )}
       {summaryError && (
         <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{summaryError}</p>
+      )}
+      {downloadError && (
+        <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{downloadError}</p>
       )}
 
       <div className="overflow-auto rounded-lg border border-gray-200">

@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import IndianCottonUploadModal from "./IndianCottonUploadModal";
 import IndianCottonArrivalUploadModal from "./IndianCottonArrivalUploadModal";
+import IndianCottonWeightShortageUploadModal from "./IndianCottonWeightShortageUploadModal";
 import IndianCottonColumnUpdaterModal from "./IndianCottonColumnUpdaterModal";
 import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
 import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCottonPendingModal";
@@ -10,6 +11,7 @@ import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal
 import IndianCottonSamplingModal from "./IndianCottonSamplingModal";
 import IndianCottonBargainLookupModal from "./IndianCottonBargainLookupModal";
 import IndianCottonAnalysis from "./IndianCottonAnalysis";
+import IndianCottonBalesMatching from "./IndianCottonBalesMatching";
 import IndianCottonLimits from "./IndianCottonLimits";
 import IndianCottonTrendReport from "./IndianCottonTrendReport";
 import IndianCottonTracker from "./IndianCottonTracker";
@@ -494,6 +496,7 @@ export default function IndianCottonManagement({
   const [showUploadChoice, setShowUploadChoice] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showArrivalUploadModal, setShowArrivalUploadModal] = useState(false);
+  const [showWeightShortageUploadModal, setShowWeightShortageUploadModal] = useState(false);
   const [showHviImportModal, setShowHviImportModal] = useState(false);
   const [showColumnUpdaterModal, setShowColumnUpdaterModal] = useState(false);
   const [syncingArrivals, setSyncingArrivals] = useState(false);
@@ -562,6 +565,7 @@ export default function IndianCottonManagement({
   const [showTrendReport, setShowTrendReport] = useState(false);
   const [showCottonTracker, setShowCottonTracker] = useState(false);
   const [showAnalysisPage, setShowAnalysisPage] = useState(false);
+  const [showBalesMatchingPage, setShowBalesMatchingPage] = useState(false);
   const [showLimitsModal, setShowLimitsModal] = useState(false);
   const [analysisLimitsRefreshKey, setAnalysisLimitsRefreshKey] = useState(0);
   const [testingHistoryMonth, setTestingHistoryMonth] = useState(() => {
@@ -583,8 +587,8 @@ export default function IndianCottonManagement({
       : [...REPORT_NUMERIC_FILTER_COLUMNS]
   ).sort((left, right) => left.localeCompare(right));
 
-  const fetchSummary = useCallback(async () => {
-    setLoadingSummary(true);
+  const fetchSummary = useCallback(async (silent = false) => {
+    if (!silent) setLoadingSummary(true);
     setSummaryError("");
 
     try {
@@ -609,7 +613,7 @@ export default function IndianCottonManagement({
       console.error("Failed to fetch Indian cotton summary:", error);
       setSummaryError(error instanceof Error ? error.message : "Failed to load Indian cotton summary.");
     } finally {
-      setLoadingSummary(false);
+      if (!silent) setLoadingSummary(false);
     }
   }, [selectedCropYear]);
 
@@ -641,8 +645,8 @@ export default function IndianCottonManagement({
         ["Edit the Cotton Arrival worksheet and keep all column headers unchanged."],
         ["Upload the completed file using the Arrival upload button."],
         ["Existing BARGAINNO rows are updated; new BARGAINNO rows are inserted."],
-        ["BARGAINNO must start with a two-digit prefix from 25 through 99."],
-        ["Leading zeroes before the prefix are removed automatically."],
+        ["BARGAINNO must start with a two-digit prefix from 25 through 29."],
+        ["Leading zeroes before a valid 25-29 prefix are removed automatically."],
       ]);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Cotton Arrival");
@@ -661,8 +665,8 @@ export default function IndianCottonManagement({
     }
   };
 
-  const fetchSamplingSummary = useCallback(async () => {
-    setLoadingSamplingSummary(true);
+  const fetchSamplingSummary = useCallback(async (silent = false) => {
+    if (!silent) setLoadingSamplingSummary(true);
     setSamplingSummaryError("");
 
     try {
@@ -681,7 +685,7 @@ export default function IndianCottonManagement({
       console.error("Failed to fetch pending sampling summary:", error);
       setSamplingSummaryError(error instanceof Error ? error.message : "Failed to load pending sampling summary.");
     } finally {
-      setLoadingSamplingSummary(false);
+      if (!silent) setLoadingSamplingSummary(false);
     }
   }, [selectedCropYear]);
 
@@ -998,6 +1002,18 @@ export default function IndianCottonManagement({
   useEffect(() => {
     void fetchSamplingSummary();
   }, [fetchSamplingSummary]);
+
+  useEffect(() => {
+    if (activeTab !== "dashboard") return;
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void fetchSummary(true);
+      void fetchSamplingSummary(true);
+    }, 5000);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeTab, fetchSamplingSummary, fetchSummary]);
 
   useEffect(() => {
     if (activeTab === "report") void fetchReport();
@@ -2011,6 +2027,8 @@ export default function IndianCottonManagement({
           <IndianCottonTrendReport onBack={() => setShowTrendReport(false)} />
         ) : showCottonTracker ? (
           <IndianCottonTracker onBack={() => setShowCottonTracker(false)} />
+        ) : showBalesMatchingPage ? (
+          <IndianCottonBalesMatching onBack={() => setShowBalesMatchingPage(false)} />
         ) : (
         <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
           <div>
@@ -2139,6 +2157,31 @@ export default function IndianCottonManagement({
                 <path d="M7 14h3v4H7zM11 9h3v9h-3zM15 5h3v13h-3z" />
               </svg>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowBalesMatchingPage(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-cyan-100 bg-cyan-50 p-5 text-left transition hover:border-cyan-200 hover:bg-cyan-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-cyan-700">Bales Matching</p>
+                <p className="mt-1 text-sm text-gray-600">Open the Bales Matching page</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-cyan-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 7h13l-3-3" />
+                <path d="m17 4 3 3-3 3" />
+                <path d="M20 17H7l3 3" />
+                <path d="m7 20-3-3 3-3" />
+              </svg>
+            </button>
           </div>
           {testingHistoryError && (
             <p role="alert" className="max-w-sm rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -2190,6 +2233,16 @@ export default function IndianCottonManagement({
                 className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
               >
                 Arrival
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUploadChoice(false);
+                  setShowWeightShortageUploadModal(true);
+                }}
+                className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
+              >
+                Weight Shortage
               </button>
               <button
                 type="button"
@@ -2281,6 +2334,11 @@ export default function IndianCottonManagement({
             void fetchSummary();
             void fetchSamplingSummary();
           }}
+        />
+      )}
+      {showWeightShortageUploadModal && (
+        <IndianCottonWeightShortageUploadModal
+          onClose={() => setShowWeightShortageUploadModal(false)}
         />
       )}
       {showHviImportModal && (
