@@ -280,9 +280,11 @@ export default function IndianCottonHviImportModal({
 
         const lotIdHeader = headerLookup.get(normalizeHeader("LotID"));
         const baleIdHeader = headerLookup.get(normalizeHeader("BaleID"));
+        const lotBaleHeader = headerLookup.get(normalizeHeader("LotBale"));
         return {
           lotId: lotIdHeader ? row[lotIdHeader] : null,
           baleId: baleIdHeader ? row[baleIdHeader] : null,
+          lotBale: lotBaleHeader ? row[lotBaleHeader] : null,
           values
         };
       });

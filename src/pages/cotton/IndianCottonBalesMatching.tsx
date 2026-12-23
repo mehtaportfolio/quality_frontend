@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 
 const DATA_COLUMNS = [
@@ -13,13 +14,14 @@ const DATA_COLUMNS = [
   "ITEM TYPE",
   "ITEM NAME",
   "INVOICE QTY",
+  "INVOICE BALES",
   "quantity (kg)",
   "No of bales",
 ] as const;
 
 const DISPLAY_COLUMNS = ["id", ...DATA_COLUMNS, "created_at"] as const;
 const DATE_COLUMNS = new Set(["PO DATE", "MRN DATE", "INVOICE DATE"]);
-const NUMERIC_COLUMNS = new Set(["INVOICE QTY", "quantity (kg)", "No of bales"]);
+const NUMERIC_COLUMNS = new Set(["INVOICE QTY", "INVOICE BALES", "quantity (kg)", "No of bales"]);
 
 type WeightShortageField = (typeof DATA_COLUMNS)[number];
 type SearchField = "PO CODE" | "INVOICE NO";
@@ -42,6 +44,19 @@ interface BalesMismatchReport {
   categories: BalesMismatchCategory[];
   ignoredRows: number;
   skippedBargains: number;
+  skippedRows: Array<Record<string, unknown> & { "Skip Reason": string }>;
+  skippedBargainDetails: Array<{
+    bargainNo: string;
+    poCodes: string;
+    weightShortageRowCount: number;
+    totalNoOfBales: number | null;
+    skipReason: string;
+    resultMatches: number;
+    matchingBargainNos: string;
+    originalStock: string | number | null;
+    category: string | null;
+    categoryType: string | null;
+  }>;
 }
 
 function toInputValue(column: string, value: unknown): string {
@@ -152,6 +167,43 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
     return result;
   };
 
+  const downloadSkippedMismatchData = () => {
+    if (!mismatchReport) return;
+
+    const workbook = XLSX.utils.book_new();
+    if (mismatchReport.skippedRows.length > 0) {
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(mismatchReport.skippedRows),
+        "Skipped Rows",
+      );
+    }
+    if (mismatchReport.skippedBargainDetails.length > 0) {
+      const skippedBargainRows = mismatchReport.skippedBargainDetails.map((bargain) => ({
+        BARGAINNO: bargain.bargainNo,
+        "PO CODEs": bargain.poCodes,
+        "Weight Shortage Row Count": bargain.weightShortageRowCount,
+        "Total No of bales": bargain.totalNoOfBales,
+        "Skip Reason": bargain.skipReason,
+        "Matching Results Count": bargain.resultMatches,
+        "Matching BARGAINNOs": bargain.matchingBargainNos,
+        "Original Stock": bargain.originalStock,
+        Category: bargain.category,
+        "Category Type": bargain.categoryType,
+      }));
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(skippedBargainRows),
+        "Skipped Bargains",
+      );
+    }
+
+    XLSX.writeFile(
+      workbook,
+      `weight_shortage_mismatch_skipped_${new Date().toISOString().slice(0, 10)}.xlsx`,
+    );
+  };
+
   const openMismatchReport = async () => {
     setMismatchOpen(true);
     setLoadingMismatch(true);
@@ -243,6 +295,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
   const selectedMismatchCategory = mismatchReport?.categories.find((category) =>
     JSON.stringify([category.category, category.categoryType]) === selectedMismatchCategoryKey,
   ) ?? null;
+  const mismatchCategories = mismatchReport?.categories.filter((category) => category.mismatchedBargains > 0) ?? [];
 
   const search = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -514,15 +567,24 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
             <p className="py-8 text-center text-sm text-gray-500">Comparing weight shortage and result records...</p>
           ) : mismatchReport && (
             <>
-              {(mismatchReport.ignoredRows > 0 || mismatchReport.skippedBargains > 0) && (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                  Skipped {mismatchReport.ignoredRows} weight shortage rows with an invalid PO Code or bale count,
-                  and {mismatchReport.skippedBargains} bargains without a unique result and valid Original Stock.
-                </p>
+              {(mismatchReport.skippedRows.length > 0 || mismatchReport.skippedBargainDetails.length > 0) && (
+                <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm text-amber-800">
+                    Skipped {mismatchReport.ignoredRows} weight shortage rows with an invalid PO Code or bale count,
+                    and {mismatchReport.skippedBargains} bargains without a unique result and valid Original Stock.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={downloadSkippedMismatchData}
+                    className="shrink-0 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-800"
+                  >
+                    Download Skipped Data (Excel)
+                  </button>
+                </div>
               )}
-              {mismatchReport.categories.length > 0 ? (
+              {mismatchCategories.length > 0 ? (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {mismatchReport.categories.map((category) => (
+                  {mismatchCategories.map((category) => (
                     <button
                       type="button"
                       key={JSON.stringify([category.category, category.categoryType])}
@@ -550,7 +612,9 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                 </div>
               ) : (
                 <p className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">
-                  No comparable weight shortage and Indian Cotton Results records were found.
+                  {mismatchReport.categories.length > 0
+                    ? "No bale mismatches were found."
+                    : "No comparable weight shortage and Indian Cotton Results records were found."}
                 </p>
               )}
             </>

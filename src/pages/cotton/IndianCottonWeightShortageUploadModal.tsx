@@ -14,12 +14,13 @@ const COLUMNS = [
   "ITEM TYPE",
   "ITEM NAME",
   "INVOICE QTY",
+  "INVOICE BALES",
   "quantity (kg)",
   "No of bales",
 ] as const;
 
 const DATE_COLUMNS = new Set(["PO DATE", "MRN DATE", "INVOICE DATE"]);
-const NUMERIC_COLUMNS = new Set(["INVOICE QTY", "quantity (kg)", "No of bales"]);
+const NUMERIC_COLUMNS = new Set(["INVOICE QTY", "INVOICE BALES", "quantity (kg)", "No of bales"]);
 
 type UploadMessage = { text: string; type: "success" | "error" | "info" };
 

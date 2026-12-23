@@ -117,23 +117,24 @@ export default function IndianCottonSamplingModal({
         "Arrival date": bargain.arrivalDate || "—",
         Category: bargain.category,
         "Category Type": bargain.categoryType,
-        Sampled: "No",
+        Sampled: mode === "completed" ? "Done" : "No",
       }));
       const worksheet = XLSX.utils.json_to_sheet(rows, {
         header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Sampled"],
       });
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Sampling");
+      const samplingStatus = mode === "completed" ? "Completed" : "Pending";
+      XLSX.utils.book_append_sheet(workbook, worksheet, `${samplingStatus} Sampling`);
       const categoryName = categoryFilter
         ? `_${categoryFilter.category}_${categoryFilter.categoryType}`.replace(/[^a-z0-9_-]+/gi, "_")
         : "";
       XLSX.writeFile(
         workbook,
-        `indian_cotton_pending_sampling${categoryName}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        `indian_cotton_${samplingStatus.toLowerCase()}_sampling${categoryName}_${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
-      setMessage("Pending sampling list downloaded.");
+      setMessage(`${samplingStatus} sampling list downloaded.`);
     } catch (downloadError) {
-      console.error("Failed to download pending sampling list:", downloadError);
+      console.error(`Failed to download ${mode} sampling list:`, downloadError);
       setError(downloadError instanceof Error ? downloadError.message : "Failed to download the Excel file.");
     }
   };
@@ -207,14 +208,26 @@ export default function IndianCottonSamplingModal({
                 : "Tick a bargain to record that sampling is complete."}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close pending sampling dialog"
-            className="text-2xl leading-none text-gray-400 hover:text-gray-600"
-          >
-            &times;
-          </button>
+          <div className="flex shrink-0 items-center gap-3">
+            {mode === "completed" && (
+              <button
+                type="button"
+                onClick={downloadExcel}
+                disabled={loading || bargains.length === 0}
+                className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Download Excel
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close pending sampling dialog"
+              className="text-2xl leading-none text-gray-400 hover:text-gray-600"
+            >
+              &times;
+            </button>
+          </div>
         </div>
 
         {error && (
