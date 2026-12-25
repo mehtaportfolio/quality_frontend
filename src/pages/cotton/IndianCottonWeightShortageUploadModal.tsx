@@ -143,7 +143,10 @@ export default function IndianCottonWeightShortageUploadModal({
         throw new Error(result.error || "Failed to upload weight shortage data.");
       }
 
-      setMessage({ text: `Successfully uploaded ${result.uploaded} weight shortage records.`, type: "success" });
+      setMessage({
+        text: `Uploaded ${result.uploaded} weight shortage records; skipped ${result.duplicatesSkipped} duplicates.`,
+        type: "success",
+      });
     } catch (error) {
       console.error("Weight shortage upload failed:", error);
       setMessage({

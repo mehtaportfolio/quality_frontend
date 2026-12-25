@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import {
+  formatIndianCottonCgValue,
   formatIndianCottonNumericValue,
   INDIAN_COTTON_PARAMETER_GROUPS,
   matchesIndianCottonQualityBounds,
@@ -370,7 +371,10 @@ export default function IndianCottonAnalysis({
           BARGAINNO: row.BARGAINNO ?? "",
           STATION: row.STATION ?? "",
           "Testing Date": row["Testing Date"] ?? "",
-          ...Object.fromEntries(appliedParameters.map((column) => [column, row[column] ?? ""])),
+          ...Object.fromEntries(appliedParameters.map((column) => [
+            column,
+            column === "CG" ? formatIndianCottonCgValue(row[column]) : row[column] ?? "",
+          ])),
         })),
         { header: detailHeaders },
       );
@@ -650,7 +654,7 @@ export default function IndianCottonAnalysis({
                       {rawValue === null || rawValue === undefined || rawValue === ""
                         ? "—"
                         : column === "CG"
-                          ? String(rawValue)
+                          ? formatIndianCottonCgValue(rawValue)
                           : formatIndianCottonNumericValue(rawValue)}
                     </td>
                   );

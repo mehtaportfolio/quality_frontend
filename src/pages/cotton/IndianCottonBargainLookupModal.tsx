@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { API_BASE_URL } from "../../config";
-import { formatIndianCottonNumericValue } from "./indianCottonReportConfig";
+import {
+  formatIndianCottonCgValue,
+  formatIndianCottonNumericValue,
+} from "./indianCottonReportConfig";
 
 type BargainDetails = Record<string, unknown>;
 type BargainDeleteTarget = "cotton_arrival" | "indian-cotton-results" | "both";
@@ -47,6 +50,7 @@ const DATE_COLUMNS = new Set(["Arrival date", "Testing Date", "Afis Testing   Da
 
 function toInputValue(column: string, value: unknown): string {
   if (value === null || value === undefined) return "";
+  if (column === "CG") return formatIndianCottonCgValue(value);
   const stringValue = String(value);
   return DATE_COLUMNS.has(column) ? stringValue.slice(0, 10) : stringValue;
 }
@@ -379,6 +383,8 @@ export default function IndianCottonBargainLookupModal({
                         ? "—"
                         : NUMERIC_COLUMNS.has(column)
                           ? formatIndianCottonNumericValue(value)
+                          : column === "CG"
+                            ? formatIndianCottonCgValue(value)
                           : String(value)}
                     </dd>
                   </div>

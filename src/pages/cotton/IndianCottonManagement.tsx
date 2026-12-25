@@ -16,6 +16,7 @@ import IndianCottonLimits from "./IndianCottonLimits";
 import IndianCottonTrendReport from "./IndianCottonTrendReport";
 import IndianCottonTracker from "./IndianCottonTracker";
 import {
+  formatIndianCottonCgValue,
   formatIndianCottonNumericValue,
   matchesIndianCottonQualityBounds,
   matchesIndianCottonQualityThreshold,
@@ -951,7 +952,11 @@ export default function IndianCottonManagement({
         rows.push(...result.data);
       }
 
-      const exportRows = rows.map((row, index) => ({ "Index No.": index + 1, ...row }));
+      const exportRows = rows.map((row, index) => ({
+        "Index No.": index + 1,
+        ...row,
+        ...(row.CG === null || row.CG === undefined ? {} : { CG: formatIndianCottonCgValue(row.CG) }),
+      }));
       const worksheet = XLSX.utils.json_to_sheet(exportRows, {
         header: ["Index No.", ...firstPage.columns],
       });
@@ -1888,7 +1893,9 @@ export default function IndianCottonManagement({
                         >
                           {value === null || value === undefined || value === ""
                             ? "—"
-                            : REPORT_DECIMAL_COLUMNS.has(column)
+                            : column === "CG"
+                              ? formatIndianCottonCgValue(value)
+                              : REPORT_DECIMAL_COLUMNS.has(column)
                               ? formatIndianCottonNumericValue(value)
                               : String(value)}
                         </td>

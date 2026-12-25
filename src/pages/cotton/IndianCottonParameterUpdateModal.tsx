@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE_URL } from "../../config";
+import { formatIndianCottonCgValue } from "./indianCottonReportConfig";
 
 const PARAMETER_COLUMNS = [
   "Probe Moisture",
@@ -86,8 +87,9 @@ const FIELD_TYPES: Record<ParameterColumn, ParameterInputType> = Object.fromEntr
 const isBlank = (value: unknown) =>
   value === null || value === undefined || (typeof value === "string" && value.trim() === "");
 
-const displayValue = (value: unknown) => {
+const displayValue = (value: unknown, column: ParameterColumn) => {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (column === "CG") return formatIndianCottonCgValue(value);
   return value === null || value === undefined ? "" : String(value);
 };
 
@@ -396,7 +398,7 @@ export default function IndianCottonParameterUpdateModal({
                                     />
                                   ) : (
                                     <span className="block min-w-24 px-2 py-1.5 text-gray-600">
-                                      {displayValue(originalValue)}
+                                      {displayValue(originalValue, column)}
                                     </span>
                                   )}
                                 </td>

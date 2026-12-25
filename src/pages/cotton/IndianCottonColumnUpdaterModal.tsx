@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatIndianCottonCgValue } from "./indianCottonReportConfig";
 
 const KEY_COLUMN = "BARGAINNO";
 const ARRIVAL_DATE_COLUMN = "Arrival date";
@@ -178,7 +179,9 @@ export default function IndianCottonColumnUpdaterModal({
         headers,
         ...templateRecords.map((record) => [
           record.bargainNo,
-          ...worksheetColumns.map((column) => record.values[column] ?? ""),
+          ...worksheetColumns.map((column) => column === "CG"
+            ? formatIndianCottonCgValue(record.values[column])
+            : record.values[column] ?? ""),
         ]),
       ]);
       const instructions = XLSX.utils.aoa_to_sheet([

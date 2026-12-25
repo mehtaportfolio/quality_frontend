@@ -3,6 +3,7 @@ import { API_BASE_URL } from "../../config";
 import {
   ALL_INDIAN_COTTON_PARAMETER_COLUMNS,
   INDIAN_COTTON_PARAMETER_GROUPS,
+  formatIndianCottonCgValue,
 } from "./indianCottonReportConfig";
 
 interface TrendReportRow {
@@ -534,7 +535,11 @@ export default function IndianCottonTrendReport({ onBack }: { onBack: () => void
                     const value = row.averages[column];
                     return (
                       <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
-                        {typeof value === "number" ? value.toFixed(2) : value ?? "—"}
+                        {value === null || value === undefined
+                          ? "—"
+                          : column === "CG"
+                            ? formatIndianCottonCgValue(value)
+                            : typeof value === "number" ? value.toFixed(2) : value}
                       </td>
                     );
                   })}

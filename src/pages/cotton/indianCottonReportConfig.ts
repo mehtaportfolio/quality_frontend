@@ -67,3 +67,16 @@ export function formatIndianCottonNumericValue(value: unknown): string {
   if (!Number.isFinite(numericValue)) return String(value);
   return numericValue.toFixed(2).replace(/\.?0+$/, "");
 }
+
+export function formatIndianCottonCgValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+
+  const text = String(value);
+  if (typeof value === "string" && !/^\d+(?:\.0+)?$/.test(text.trim())) return text;
+
+  const serial = Number(value);
+  if (!Number.isSafeInteger(serial) || serial < 1000 || serial > 2_958_465) return text;
+
+  const date = new Date(Date.UTC(1899, 11, 30) + serial * 24 * 60 * 60 * 1000);
+  return Number.isNaN(date.getTime()) ? text : `${date.getUTCDate()}-${date.getUTCMonth() + 1}`;
+}

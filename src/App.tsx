@@ -8,6 +8,7 @@ import CottonMixing from "./pages/cotton/CottonMixing";
 import CottonPlanning from "./pages/cotton/CottonPlanning";
 import CottonDistribution from "./pages/cotton/CottonDistribution";
 import IndianCottonManagement from "./pages/cotton/IndianCottonManagement";
+import ImportedCottonManagement from "./pages/cotton/ImportedCottonManagement";
 import YarnRealization from "./pages/yarn-realization/YarnRealization";
 import ContainerStuffing from "./pages/container-stuffing/ContainerStuffing";
 import Users from "./pages/Users";
@@ -258,6 +259,7 @@ function App() {
               onOpenPlanning={() => setActiveTab("cotton-planning")}
               onOpenDistribution={() => setActiveTab("cotton-distribution")}
               onOpenIndianCottonManagement={() => setActiveTab("indian-cotton-management")}
+              onOpenImportedCottonManagement={() => setActiveTab("imported-cotton-management")}
             />
           )}
           {activeTab === "cotton-mixing" && canAccessPage(user, "cotton-mixing") && (
@@ -273,6 +275,9 @@ function App() {
             <IndianCottonManagement
               onBack={() => setActiveTab("cotton")}
             />
+          )}
+          {activeTab === "imported-cotton-management" && canAccessPage(user, "imported-cotton-management") && (
+            <ImportedCottonManagement user={user} onBack={() => setActiveTab("cotton")} />
           )}
           {activeTab === "complaint" && canAccessPage(user, "complaint") && <Complaint user={user} />}
           {activeTab === "dispatch" && canAccessPage(user, "dispatch") && <Dispatch user={user} />}

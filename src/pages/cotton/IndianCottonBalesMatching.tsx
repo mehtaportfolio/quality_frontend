@@ -641,13 +641,13 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                 }}
                 className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
               >
-                <option value="PO CODE">PO Code</option>
+                <option value="PO CODE">Bargain No</option>
                 <option value="INVOICE NO">Invoice No</option>
               </select>
             </label>
             <label className="min-w-56 flex-[2]">
               <span className="mb-1 block text-sm font-semibold text-gray-700">
-                {searchField === "PO CODE" ? "PO Code" : "Invoice No"}
+                {searchField === "PO CODE" ? "Bargain No" : "Invoice No"}
               </span>
               <input
                 value={searchValue}
@@ -665,7 +665,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                 }}
                 required
                 className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
-                placeholder={`Enter ${searchField === "PO CODE" ? "PO Code" : "Invoice No"}`}
+                placeholder={`Enter ${searchField === "PO CODE" ? "Bargain No" : "Invoice No"}`}
               />
             </label>
             <button

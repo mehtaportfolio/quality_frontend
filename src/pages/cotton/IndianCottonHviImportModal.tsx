@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatIndianCottonCgValue } from "./indianCottonReportConfig";
 
 const HVI_IMPORT_COLUMNS = [
   "LotBale",
@@ -617,7 +618,9 @@ export default function IndianCottonHviImportModal({
                           <td className="px-3 py-2">{option.testingDate ?? "-"}</td>
                           {DUPLICATE_RESULT_COLUMNS.map((column) => (
                             <td key={column.column} className="px-3 py-2">
-                              {option.values[column.column] ?? "-"}
+                              {column.column === "CG"
+                                ? formatIndianCottonCgValue(option.values[column.column]) || "-"
+                                : option.values[column.column] ?? "-"}
                             </td>
                           ))}
                         </tr>
