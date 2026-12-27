@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
-import { useRolePermissions, type PageAccessUser } from "../../hooks/useRolePermissions";
+import { canAccessPage, useRolePermissions, type PageAccessUser } from "../../hooks/useRolePermissions";
+import { type HviGradeDistributionRow, type HviGradeRule } from "../../utils/hviGradeDistribution";
+import LotNowCurrentStockUploadModal from "./LotNowCurrentStockUploadModal";
+import LotNowCurrentStockTable, { ColumnMultiValueApplyFilter } from "./LotNowCurrentStockTable";
 
 interface ImportedCottonFieldDefinition {
   name: string;
@@ -14,6 +17,12 @@ interface ImportedCottonFieldDefinition {
 const IMPORTED_COTTON_VARIETY_FIELD: ImportedCottonFieldDefinition = {
   name: "variety",
   label: "Variety",
+  type: "text",
+  required: true,
+};
+const IMPORTED_COTTON_SCHEME_FIELD: ImportedCottonFieldDefinition = {
+  name: "scheme",
+  label: "Scheme",
   type: "text",
   required: true,
 };
@@ -34,9 +43,9 @@ const IMPORTED_COTTON_SECTIONS: Array<{
       IMPORTED_COTTON_VARIETY_FIELD,
       { name: "contract_no", label: "Contract No.", type: "text", required: true },
       { name: "invoice_no", label: "Invoice No.", type: "text", required: true },
-      { name: "date_of_arrival", label: "Date of Arrival", type: "date", required: true },
+      { name: "date_of_arrival", label: "Date of Arrival", type: "date" },
       { name: "supplier", label: "Supplier", type: "text", required: true },
-      { name: "scheme", label: "Scheme", type: "text", required: true },
+      IMPORTED_COTTON_SCHEME_FIELD,
       { name: "no_of_container", label: "No. of Containers", type: "integer" },
       { name: "original_stock", label: "Original Stock", type: "number" },
       { name: "current_stock", label: "Current Stock", type: "number" },
@@ -156,6 +165,75 @@ interface ImportedCottonResponse<T> {
   error?: string;
 }
 
+interface CottonApiResponse<T> {
+  success?: boolean;
+  data?: T;
+  error?: string;
+}
+
+interface SupplierHviResult extends Record<string, unknown> {
+  lot_no: string;
+  "invoice no": string | null;
+}
+
+interface HviGradeDistributionRecord extends HviGradeDistributionRow {
+  id?: string;
+  created_at?: string;
+}
+
+const SUPPLIER_HVI_RESULT_COLUMNS = [
+  { key: "lot_no", label: "Lot No." },
+  { key: "invoice no", label: "Invoice No." },
+  { key: "no of bales", label: "No. of Bales" },
+  { key: "fine_mic_below_3.8", label: "Fine MIC Below 3.8" },
+  { key: "avg_mic", label: "Avg MIC" },
+  { key: "max_mic", label: "Max MIC" },
+  { key: "min_mic", label: "Min MIC" },
+  { key: "mic_cv", label: "MIC CV" },
+  { key: "len", label: "Length" },
+  { key: "ui", label: "UI" },
+  { key: "str", label: "STR" },
+  { key: "rd", label: "Rd" },
+  { key: "avg plus_b", label: "Avg +B" },
+  { key: "max_b", label: "Max B" },
+  { key: "min_b", label: "Min B" },
+  { key: "plus_b_cv", label: "+B CV" },
+  { key: "sfi", label: "SFI" },
+  { key: "elong", label: "Elongation" },
+  { key: "trash", label: "Trash" },
+] as const;
+const SUPPLIER_HVI_PARAMETER_COLUMNS = SUPPLIER_HVI_RESULT_COLUMNS.filter(
+  (column) => column.key !== "lot_no" && column.key !== "invoice no"
+);
+const SUPPLIER_HVI_INTEGER_COLUMNS = new Set(["no of bales", "fine_mic_below_3.8"]);
+
+async function requestCottonApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, init);
+  let result: CottonApiResponse<T>;
+  try {
+    result = await response.json() as CottonApiResponse<T>;
+  } catch {
+    throw new Error("The cotton HVI API returned an invalid response.");
+  }
+  if (!response.ok || !result.success || result.data === undefined) {
+    throw new Error(result.error || "Cotton HVI request failed.");
+  }
+  return result.data;
+}
+
+function formatSupplierHviValue(column: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "number" && Number.isFinite(value) && !SUPPLIER_HVI_INTEGER_COLUMNS.has(column)) {
+    return value.toFixed(2);
+  }
+  return String(value);
+}
+
+function normalizeHviGradeParameter(value: string | null): string {
+  const normalized = String(value ?? "").trim().toUpperCase().replace(/[^A-Z0-9+]/g, "");
+  return normalized === "PLUSB" ? "+B" : normalized;
+}
+
 async function requestImportedCotton<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}/api/imported-cotton/records${path}`, init);
   let result: ImportedCottonResponse<T> | null;
@@ -182,17 +260,45 @@ function createFormValues(record?: ImportedCottonRecord): ImportedCottonFormValu
     if (field.type === "checkbox") return [field.name, value === true ? "true" : "false"];
     if (value === null || value === undefined) return [field.name, ""];
     const textValue = String(value);
-    return [field.name, field.type === "date" ? textValue.slice(0, 10) : textValue];
+    return [field.name, field.type === "date" ? formatDateForInput(textValue) : textValue];
   })) as ImportedCottonFormValues;
+}
+
+function formatDateForInput(value: string): string {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.slice(0, 10));
+  return dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : value;
+}
+
+function parseArrivalDate(value: string): string | null {
+  if (!value.trim()) return "";
+
+  const dateMatch = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value.trim());
+  if (!dateMatch) return null;
+
+  const [, dayText, monthText, yearText] = dateMatch;
+  const day = Number(dayText);
+  const month = Number(monthText);
+  const year = Number(yearText);
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (
+    year < 1
+    || date.getUTCFullYear() !== year
+    || date.getUTCMonth() !== month - 1
+    || date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${yearText}-${monthText}-${dayText}`;
 }
 
 function formatRecordValue(value: unknown, field: ImportedCottonFieldDefinition): string {
   if (value === null || value === undefined || value === "") return "—";
   if (field.type === "checkbox") return value === true ? "Yes" : "No";
   if (field.type === "date") {
-    const isoDate = String(value).slice(0, 10);
-    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-    if (dateMatch) return `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1].slice(-2)}`;
+    return formatDateForInput(String(value));
   }
   return String(value);
 }
@@ -254,7 +360,11 @@ function getImportedCottonFieldValue(
   record: ImportedCottonRecord,
   field: ImportedCottonFieldDefinition,
 ): unknown {
-  if (field.name === "balance") return getCalculatedBalance(record.original_stock, record.planned_stock);
+  if (field.name === "balance") {
+    return record.status === "upcoming"
+      ? null
+      : getCalculatedBalance(record.original_stock, record.planned_stock);
+  }
   return record[field.name];
 }
 
@@ -414,102 +524,6 @@ function ColumnValueFilter({
               </label>
             ))}
             {visibleOptions.length === 0 && <p className="py-2 text-xs text-gray-500">No matching values.</p>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ColumnMultiValueApplyFilter({
-  label,
-  options,
-  selectedValues,
-  onApply,
-}: {
-  label: string;
-  options: ImportedCottonFilterOption[];
-  selectedValues: string[];
-  onApply: (values: string[]) => void;
-}) {
-  const [search, setSearch] = useState("");
-  const [isOpen, setIsOpen] = useState(false);
-  const [draftSelectedValues, setDraftSelectedValues] = useState<string[]>(selectedValues);
-  const visibleOptions = options.filter((option) =>
-    option.label.toLocaleLowerCase().includes(search.toLocaleLowerCase())
-  );
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        aria-label={`Filter ${label}${selectedValues.length > 0 ? `, ${selectedValues.length} selected` : ""}`}
-        onClick={() => {
-          if (isOpen) {
-            setIsOpen(false);
-          } else {
-            setDraftSelectedValues(selectedValues);
-            setIsOpen(true);
-          }
-        }}
-        className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-      >
-        <FilterIcon active={selectedValues.length > 0} />
-        {label} Filter
-        {selectedValues.length > 0 && (
-          <span className="text-xs font-bold text-red-700">{selectedValues.length}</span>
-        )}
-        <span aria-hidden="true">▾</span>
-      </button>
-      {isOpen && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-72 max-w-[85vw] rounded-lg border border-gray-200 bg-white p-3 shadow-xl">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-gray-700">Select {label.toLocaleLowerCase()} values</span>
-            <button
-              type="button"
-              onClick={() => setDraftSelectedValues([])}
-              disabled={draftSelectedValues.length === 0}
-              className="text-xs font-medium text-red-700 disabled:text-gray-400"
-            >
-              Clear selection
-            </button>
-          </div>
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={`Search ${label.toLocaleLowerCase()}`}
-            aria-label={`Search ${label.toLocaleLowerCase()} filter options`}
-            className="mt-2 w-full rounded border border-gray-300 px-2 py-1.5 text-xs"
-          />
-          <div className="mt-2 max-h-56 overflow-y-auto">
-            {visibleOptions.map((option) => (
-              <label key={option.value} className="flex cursor-pointer items-start gap-2 py-1 text-xs text-gray-700">
-                <input
-                  type="checkbox"
-                  checked={draftSelectedValues.includes(option.value)}
-                  onChange={(event) => setDraftSelectedValues((current) => event.target.checked
-                    ? [...current, option.value]
-                    : current.filter((value) => value !== option.value))}
-                  className="mt-0.5 rounded border-gray-300 text-red-700 focus:ring-red-600"
-                />
-                <span className="break-all">{option.label}</span>
-              </label>
-            ))}
-            {visibleOptions.length === 0 && <p className="py-2 text-xs text-gray-500">No matching values.</p>}
-          </div>
-          <div className="mt-3 flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                onApply(draftSelectedValues);
-                setIsOpen(false);
-              }}
-              className="rounded bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
-            >
-              Apply
-            </button>
           </div>
         </div>
       )}
@@ -822,9 +836,11 @@ function ImportedCottonExistingValueField({
 export default function ImportedCottonManagement({
   user,
   onBack,
+  onOpenCottonDistribution,
 }: {
   user: PageAccessUser;
   onBack: () => void;
+  onOpenCottonDistribution: () => void;
 }) {
   const permissions = useRolePermissions(user.role);
   const [records, setRecords] = useState<ImportedCottonRecord[]>([]);
@@ -833,8 +849,11 @@ export default function ImportedCottonManagement({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [activeTab, setActiveTab] = useState<"dashboard" | "summary" | "details">("dashboard");
+  const [activeTab, setActiveTab] = useState<"dashboard" | "summary" | "details" | "lot-stock" | "hvi-results">("dashboard");
   const [summaryGroupBy, setSummaryGroupBy] = useState<ImportedCottonSummaryGroupBy>("variety");
+  const [dashboardVarietyFilters, setDashboardVarietyFilters] = useState<string[]>([]);
+  const [dashboardSchemeFilters, setDashboardSchemeFilters] = useState<string[]>([]);
+  const [showAwaitingSupplierInvoices, setShowAwaitingSupplierInvoices] = useState(false);
   const [showStockMatch, setShowStockMatch] = useState(false);
   const [stockMatches, setStockMatches] = useState<ImportedCottonStockMismatch[]>([]);
   const [stockMatchesLoading, setStockMatchesLoading] = useState(false);
@@ -845,6 +864,7 @@ export default function ImportedCottonManagement({
   const [stockMatchSaving, setStockMatchSaving] = useState(false);
   const [stockMatchSaveError, setStockMatchSaveError] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showLotNowStockModal, setShowLotNowStockModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formValues, setFormValues] = useState<ImportedCottonFormValues>(() => createFormValues());
   const [varietyWtSuggestions, setVarietyWtSuggestions] = useState<string[]>([]);
@@ -858,8 +878,67 @@ export default function ImportedCottonManagement({
   const [showHviData, setShowHviData] = useState(false);
   const [visibleOtherColumns, setVisibleOtherColumns] = useState<string[]>([]);
   const [showOtherColumnsMenu, setShowOtherColumnsMenu] = useState(false);
+  const [showAddMenu, setShowAddMenu] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [hviVarietyFilter, setHviVarietyFilter] = useState("");
+  const [hviContractFilters, setHviContractFilters] = useState<string[]>([]);
+  const [supplierHviInvoiceFilter, setSupplierHviInvoiceFilter] = useState("");
+  const [hviDistributionInvoiceFilter, setHviDistributionInvoiceFilter] = useState("");
+  const [selectedHviParameters, setSelectedHviParameters] = useState<string[]>(
+    () => SUPPLIER_HVI_PARAMETER_COLUMNS.map((column) => column.key)
+  );
+  const [supplierHviExportError, setSupplierHviExportError] = useState("");
+  const [supplierHviResults, setSupplierHviResults] = useState<SupplierHviResult[]>([]);
+  const [supplierHviLoading, setSupplierHviLoading] = useState(false);
+  const [supplierHviError, setSupplierHviError] = useState("");
+  const [hviDistributionRows, setHviDistributionRows] = useState<HviGradeDistributionRecord[]>([]);
+  const [hviDistributionLoading, setHviDistributionLoading] = useState(false);
+  const [hviDistributionError, setHviDistributionError] = useState("");
+  const [hviGradeMaster, setHviGradeMaster] = useState<HviGradeRule[]>([]);
+  const [hviGradeMasterLoading, setHviGradeMasterLoading] = useState(false);
+  const [hviGradeMasterError, setHviGradeMasterError] = useState("");
+  const detailsHeaderCellRefs = useRef<Array<HTMLTableCellElement | null>>([]);
+  const [detailsColumnWidths, setDetailsColumnWidths] = useState<number[]>([]);
+
+  const hviVarietyOptions = useMemo(() => [...new Set(
+    records.map((record) => String(record.variety ?? "").trim()).filter(Boolean)
+  )].sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" })), [records]);
+  const hviContractOptions = useMemo(() => [...new Set(
+    records
+      .filter((record) => !hviVarietyFilter || String(record.variety ?? "").trim() === hviVarietyFilter)
+      .map((record) => String(record.contract_no ?? "").trim())
+      .filter(Boolean)
+  )].sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" })), [records, hviVarietyFilter]);
+  const hviContractFilterOptions = hviContractOptions.map((value) => ({ value, label: value }));
+  const supplierHviInvoiceOptions = useMemo(() => [...new Set(
+    records
+      .filter((record) =>
+        (!hviVarietyFilter || String(record.variety ?? "").trim() === hviVarietyFilter) &&
+        (hviContractFilters.length === 0 || hviContractFilters.includes(String(record.contract_no ?? "").trim()))
+      )
+      .map((record) => String(record.invoice_no ?? "").trim())
+      .filter(Boolean)
+  )].sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" })), [
+    records,
+    hviVarietyFilter,
+    hviContractFilters,
+  ]);
+  const visibleSupplierHviColumns = SUPPLIER_HVI_RESULT_COLUMNS.filter((column) =>
+    column.key === "lot_no" ||
+    column.key === "invoice no" ||
+    selectedHviParameters.includes(column.key)
+  );
+  const hviGradeLimitByParameter = useMemo(() => hviGradeMaster.reduce((limits, grade) => {
+    const gradeName = grade.grade?.trim();
+    if (gradeName) {
+      limits.set(
+        JSON.stringify([normalizeHviGradeParameter(grade.parameter), gradeName]),
+        grade.limit?.trim() || "—"
+      );
+    }
+    return limits;
+  }, new Map<string, string>()), [hviGradeMaster]);
 
   const loadRecords = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -876,11 +955,108 @@ export default function ImportedCottonManagement({
     }
   }, []);
 
+  const loadSupplierHviResults = useCallback(async (invoiceNo: string, signal?: AbortSignal) => {
+    setSupplierHviLoading(true);
+    setSupplierHviError("");
+    try {
+      const data = await requestCottonApi<SupplierHviResult[]>(
+        `/api/cotton/supplier-hvi-results?invoice_no=${encodeURIComponent(invoiceNo)}`,
+        { signal },
+      );
+      if (!signal?.aborted) setSupplierHviResults(data);
+    } catch (loadError) {
+      if (!signal?.aborted) {
+        console.error("Supplier HVI results fetch failed:", loadError);
+        setSupplierHviError(loadError instanceof Error ? loadError.message : "Failed to load supplier HVI results.");
+      }
+    } finally {
+      if (!signal?.aborted) setSupplierHviLoading(false);
+    }
+  }, []);
+
+  const loadHviGradeDistribution = useCallback(async (invoiceNo: string, signal?: AbortSignal) => {
+    setHviDistributionLoading(true);
+    setHviDistributionError("");
+    try {
+      const data = await requestCottonApi<HviGradeDistributionRecord[]>(
+        `/api/cotton/hvi-grade-distribution?invoice_no=${encodeURIComponent(invoiceNo)}`,
+        { signal },
+      );
+      if (!signal?.aborted) setHviDistributionRows(data);
+    } catch (loadError) {
+      if (!signal?.aborted) {
+        console.error("HVI grade distribution fetch failed:", loadError);
+        setHviDistributionError(loadError instanceof Error ? loadError.message : "Failed to load HVI grade distribution.");
+      }
+    } finally {
+      if (!signal?.aborted) setHviDistributionLoading(false);
+    }
+  }, []);
+
+  const loadHviGradeMaster = useCallback(async (signal?: AbortSignal) => {
+    setHviGradeMasterLoading(true);
+    setHviGradeMasterError("");
+    try {
+      const grades = await requestCottonApi<HviGradeRule[]>("/api/cotton/grades", { signal });
+      if (!signal?.aborted) setHviGradeMaster(grades);
+    } catch (loadError) {
+      if (!signal?.aborted) {
+        console.error("HVI grade limit fetch failed:", loadError);
+        setHviGradeMasterError(loadError instanceof Error ? loadError.message : "Failed to load HVI grade limits.");
+      }
+    } finally {
+      if (!signal?.aborted) setHviGradeMasterLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     void loadRecords(controller.signal);
     return () => controller.abort();
   }, [loadRecords]);
+
+  useEffect(() => {
+    if (activeTab !== "details") return;
+    const controller = new AbortController();
+    void loadRecords(controller.signal);
+    return () => controller.abort();
+  }, [activeTab, loadRecords]);
+
+  useEffect(() => {
+    const invoiceNo = supplierHviInvoiceFilter.trim();
+    if (
+      activeTab !== "hvi-results" ||
+      !supplierHviInvoiceOptions.includes(invoiceNo)
+    ) {
+      setSupplierHviResults([]);
+      setSupplierHviLoading(false);
+      setSupplierHviError("");
+      return;
+    }
+    const controller = new AbortController();
+    void loadSupplierHviResults(invoiceNo, controller.signal);
+    return () => controller.abort();
+  }, [activeTab, supplierHviInvoiceFilter, supplierHviInvoiceOptions, loadSupplierHviResults]);
+
+  useEffect(() => {
+    const invoiceNo = hviDistributionInvoiceFilter.trim();
+    if (activeTab !== "hvi-results" || !supplierHviInvoiceOptions.includes(invoiceNo)) {
+      setHviDistributionRows([]);
+      setHviDistributionLoading(false);
+      setHviDistributionError("");
+      return;
+    }
+    const controller = new AbortController();
+    void loadHviGradeDistribution(invoiceNo, controller.signal);
+    return () => controller.abort();
+  }, [activeTab, hviDistributionInvoiceFilter, supplierHviInvoiceOptions, loadHviGradeDistribution]);
+
+  useEffect(() => {
+    if (activeTab !== "hvi-results") return;
+    const controller = new AbortController();
+    void loadHviGradeMaster(controller.signal);
+    return () => controller.abort();
+  }, [activeTab, loadHviGradeMaster]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -908,14 +1084,6 @@ export default function ImportedCottonManagement({
     return () => controller.abort();
   }, []);
 
-  const totalOriginalStock = records.reduce((total, record) => total + (Number(record.original_stock) || 0), 0);
-  const totalCurrentStock = records.reduce((total, record) => total + (Number(record.current_stock) || 0), 0);
-  const schemeBreakdown = records.reduce<Record<string, number>>((totals, record) => {
-    const scheme = typeof record.scheme === "string" && record.scheme.trim() ? record.scheme : "Unspecified";
-    totals[scheme] = (totals[scheme] || 0) + (Number(record.current_stock) || 0);
-    return totals;
-  }, {});
-  const supplierDataReceivedCount = records.filter((record) => record.supplier_data_received === true).length;
   const getFilterOptions = (field: ImportedCottonFieldDefinition): ImportedCottonFilterOption[] => [...new Set(
     records.map((record) => getImportedCottonFilterValue(record, field))
   )].sort((left, right) => {
@@ -926,6 +1094,54 @@ export default function ImportedCottonManagement({
     value,
     label: getImportedCottonFilterLabel(value, field),
   }));
+  const dashboardFilteredRecords = records.filter((record) =>
+    (dashboardVarietyFilters.length === 0 ||
+      dashboardVarietyFilters.includes(getImportedCottonFilterValue(record, IMPORTED_COTTON_VARIETY_FIELD))) &&
+    (dashboardSchemeFilters.length === 0 ||
+      dashboardSchemeFilters.includes(getImportedCottonFilterValue(record, IMPORTED_COTTON_SCHEME_FIELD)))
+  );
+  const dashboardOriginalStock = dashboardFilteredRecords.reduce(
+    (total, record) => total + (Number(record.original_stock) || 0),
+    0
+  );
+  const dashboardCurrentStock = dashboardFilteredRecords.reduce(
+    (total, record) => total + (Number(record.current_stock) || 0),
+    0
+  );
+  const dashboardPlannedStock = dashboardFilteredRecords.reduce(
+    (total, record) => total + (Number(record.planned_stock) || 0),
+    0
+  );
+  const dashboardBalance = dashboardFilteredRecords.reduce((total, record) =>
+    total + (record.status === "upcoming"
+      ? 0
+      : getCalculatedBalance(record.original_stock, record.planned_stock) ?? 0),
+  0);
+  const schemeBreakdown = dashboardFilteredRecords.reduce<Record<string, number>>((totals, record) => {
+    const scheme = typeof record.scheme === "string" && record.scheme.trim() ? record.scheme : "Unspecified";
+    totals[scheme] = (totals[scheme] || 0) + (Number(record.current_stock) || 0);
+    return totals;
+  }, {});
+  const dashboardReceivedInvoices = new Set(
+    dashboardFilteredRecords
+      .filter((record) => record.supplier_data_received === true)
+      .map((record) => String(record.invoice_no ?? "").trim())
+      .filter(Boolean)
+  );
+  const awaitingInvoiceMetadata = new Map<string, { variety: string; contractNo: string }>();
+  for (const record of dashboardFilteredRecords) {
+    const invoiceNo = String(record.invoice_no ?? "").trim();
+    if (invoiceNo && !dashboardReceivedInvoices.has(invoiceNo) && !awaitingInvoiceMetadata.has(invoiceNo)) {
+      awaitingInvoiceMetadata.set(invoiceNo, {
+        variety: String(record.variety ?? "").trim(),
+        contractNo: String(record.contract_no ?? "").trim(),
+      });
+    }
+  }
+  const awaitingSupplierInvoices = [...awaitingInvoiceMetadata.entries()]
+    .sort(([left], [right]) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" }))
+    .map(([invoiceNo, details]) => ({ invoiceNo, ...details }));
+  const supplierDataReceivedCount = dashboardReceivedInvoices.size;
   const arrivalDates = records.map((record) =>
     typeof record.date_of_arrival === "string" ? record.date_of_arrival.slice(0, 10) : ""
   ).filter(Boolean);
@@ -938,7 +1154,6 @@ export default function ImportedCottonManagement({
   const arrivalYearOptions: ImportedCottonFilterOption[] = [...new Set(
     arrivalDates.map((date) => date.slice(0, 4))
   )].sort((left, right) => right.localeCompare(left)).map((value) => ({ value, label: value }));
-
   const filteredRecords = records.filter((record) => {
     return IMPORTED_COTTON_FIELDS.every((field) => {
       if (field.type === "date") {
@@ -982,7 +1197,9 @@ export default function ImportedCottonManagement({
     totals.originalStock += originalStock;
     totals.currentStock += getStockAmount(record.current_stock);
     totals.plannedStock += plannedStock;
-    totals.balance += getCalculatedBalance(record.original_stock, record.planned_stock) ?? 0;
+    if (record.status !== "upcoming") {
+      totals.balance += getCalculatedBalance(record.original_stock, record.planned_stock) ?? 0;
+    }
     summary[groupValue] = totals;
     return summary;
   }, {});
@@ -1010,16 +1227,95 @@ export default function ImportedCottonManagement({
     });
   }
 
+  const selectedHviDistributionRows = hviDistributionRows.filter(
+    (row) => row.invoice_no === hviDistributionInvoiceFilter.trim()
+  );
+  const hviMicGrades = [...new Set(selectedHviDistributionRows.map((row) => row.mic_grade))]
+    .sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" }));
+  const hviPlusBGrades = [...new Set(selectedHviDistributionRows.map((row) => row.plus_b_grade))]
+    .sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" }));
+  const hviDistributionCounts = new Map(
+    selectedHviDistributionRows.map((row) => [
+      JSON.stringify([row.mic_grade, row.plus_b_grade]),
+      row.no_of_bales,
+    ])
+  );
+  const hviDistributionRowTotals = new Map(hviMicGrades.map((micGrade) => [
+    micGrade,
+    hviPlusBGrades.reduce((total, plusBGrade) =>
+      total + (hviDistributionCounts.get(JSON.stringify([micGrade, plusBGrade])) || 0), 0
+    ),
+  ]));
+  const hviDistributionColumnTotals = new Map(hviPlusBGrades.map((plusBGrade) => [
+    plusBGrade,
+    hviMicGrades.reduce((total, micGrade) =>
+      total + (hviDistributionCounts.get(JSON.stringify([micGrade, plusBGrade])) || 0), 0
+    ),
+  ]));
+  const hviDistributionGrandTotal = [...hviDistributionRowTotals.values()]
+    .reduce((total, rowTotal) => total + rowTotal, 0);
+
   const hasActiveFilters = Object.values(columnFilters).some((values) => values.length > 0) ||
     Object.keys(numericFilters).length > 0 ||
     arrivalDateFilter !== null;
-  const displayedFields = showHviData
+  const displayedFields = useMemo(() => showHviData
     ? IMPORTED_COTTON_FIELDS
-    : IMPORTED_COTTON_FIELDS.filter((field) => !HVI_DATA_FIELDS.has(field.name));
-  const fieldsAfterOtherToggle = displayedFields.filter((field) =>
+    : IMPORTED_COTTON_FIELDS.filter((field) => !HVI_DATA_FIELDS.has(field.name)), [showHviData]);
+  const fieldsAfterOtherToggle = useMemo(() => displayedFields.filter((field) =>
     !OTHER_COLUMN_FIELDS.has(field.name) || visibleOtherColumns.includes(field.name)
-  );
+  ), [displayedFields, visibleOtherColumns]);
+  useLayoutEffect(() => {
+    if (activeTab !== "details") return;
 
+    const updateWidths = () => {
+      const cells = detailsHeaderCellRefs.current.slice(0, fieldsAfterOtherToggle.length + 1);
+      if (cells.length !== fieldsAfterOtherToggle.length + 1 || cells.some((cell) => !cell)) return;
+      const widths = cells.map((cell) => cell?.getBoundingClientRect().width || 0);
+      if (widths.some((width) => width <= 0)) return;
+      setDetailsColumnWidths((current) =>
+        current.length === widths.length &&
+        current.every((width, index) => Math.abs(width - widths[index]) < 0.5)
+          ? current
+          : widths
+      );
+    };
+
+    updateWidths();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateWidths);
+    detailsHeaderCellRefs.current.forEach((cell) => {
+      if (cell) observer?.observe(cell);
+    });
+    window.addEventListener("resize", updateWidths);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateWidths);
+    };
+  }, [activeTab, fieldsAfterOtherToggle]);
+  const detailsNumericAggregates = new Map<string, string>();
+  for (const field of fieldsAfterOtherToggle) {
+    if (field.type !== "number" && field.type !== "integer") continue;
+
+    const values = filteredRecords.reduce<number[]>((numbers, record) => {
+      const rawValue = getImportedCottonFieldValue(record, field);
+      if (rawValue === null || rawValue === undefined || rawValue === "") return numbers;
+      const numericValue = Number(rawValue);
+      if (Number.isFinite(numericValue)) numbers.push(numericValue);
+      return numbers;
+    }, []);
+    if (HVI_DATA_FIELDS.has(field.name)) {
+      detailsNumericAggregates.set(
+        field.name,
+        values.length > 0
+          ? formatStockAmount(values.reduce((total, value) => total + value, 0) / values.length)
+          : "—"
+      );
+    } else {
+      detailsNumericAggregates.set(
+        field.name,
+        formatStockAmount(values.reduce((total, value) => total + value, 0))
+      );
+    }
+  }
   const clearFilters = () => {
     setColumnFilters({});
     setNumericFilters({});
@@ -1049,6 +1345,39 @@ export default function ImportedCottonManagement({
     XLSX.writeFile(workbook, `Imported_Cotton_${new Date().toISOString().slice(0, 10)}.xlsx`);
     setShowDownloadMenu(false);
     setExportError("");
+  };
+  const downloadSummaryExcel = () => {
+    try {
+      const groupLabel = IMPORTED_COTTON_SUMMARY_GROUP_OPTIONS.find(
+        (option) => option.value === summaryGroupBy
+      )?.label || "Group";
+      const exportData = [
+        ...summaryRows.map(([groupValue, totals]) => ({
+          [groupLabel]: groupValue,
+          "Original Stock": totals.originalStock,
+          "Current Stock": totals.currentStock,
+          "Planned Stock": totals.plannedStock,
+          Balance: totals.balance,
+        })),
+        {
+          [groupLabel]: "Grand Total",
+          "Original Stock": summaryTotal.originalStock,
+          "Current Stock": summaryTotal.currentStock,
+          "Planned Stock": summaryTotal.plannedStock,
+          Balance: summaryTotal.balance,
+        },
+      ];
+      const worksheet = XLSX.utils.json_to_sheet(exportData);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Stock Summary");
+      XLSX.writeFile(workbook, `Imported_Cotton_Summary_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      setExportError("");
+    } catch (downloadError) {
+      console.error("Failed to download imported cotton summary:", downloadError);
+      setExportError(
+        downloadError instanceof Error ? downloadError.message : "Failed to download the summary Excel file."
+      );
+    }
   };
   const loadStockMatches = async () => {
     setStockMatches([]);
@@ -1152,13 +1481,23 @@ export default function ImportedCottonManagement({
       setError(`Complete the required fields: ${missingRequiredFields.map((field) => field.label).join(", ")}.`);
       return;
     }
+    const arrivalDate = parseArrivalDate(formValues.date_of_arrival);
+    if (arrivalDate === null) {
+      setError("Date of Arrival must be a valid date in dd-mm-yyyy format.");
+      return;
+    }
+    const isUpcoming = !editingId && !formValues.date_of_arrival.trim();
     setSaving(true);
     const values = Object.fromEntries(IMPORTED_COTTON_FIELDS.map((field) => [
       field.name,
       field.name === "balance"
-        ? getCalculatedBalance(formValues.original_stock, formValues.planned_stock) ?? ""
+        ? isUpcoming ? "" : getCalculatedBalance(formValues.original_stock, formValues.planned_stock) ?? ""
         : field.name === "status"
-          ? getImportedCottonStatus(formValues.original_stock, formValues.current_stock, formValues.planned_stock)
+          ? isUpcoming
+            ? "upcoming"
+            : getImportedCottonStatus(formValues.original_stock, formValues.current_stock, formValues.planned_stock)
+          : field.name === "date_of_arrival"
+            ? arrivalDate
           : field.type === "checkbox" ? formValues[field.name] === "true" : formValues[field.name],
     ]));
 
@@ -1200,6 +1539,82 @@ export default function ImportedCottonManagement({
     }
   };
 
+  const refreshHviResults = () => {
+    const supplierInvoice = supplierHviInvoiceFilter.trim();
+    const distributionInvoice = hviDistributionInvoiceFilter.trim();
+    void loadHviGradeMaster();
+    if (supplierHviInvoiceOptions.includes(supplierInvoice)) {
+      void loadSupplierHviResults(supplierInvoice);
+    }
+    if (supplierHviInvoiceOptions.includes(distributionInvoice)) {
+      void loadHviGradeDistribution(distributionInvoice);
+    }
+  };
+
+  const downloadSupplierHviExcel = () => {
+    try {
+      const supplierExportRows: unknown[][] = [
+        visibleSupplierHviColumns.map((column) => column.label),
+        ...supplierHviResults.map((row) => visibleSupplierHviColumns.map((column) => {
+          const value = row[column.key];
+          return typeof value === "number" &&
+            Number.isFinite(value) &&
+            !SUPPLIER_HVI_INTEGER_COLUMNS.has(column.key)
+            ? Number(value.toFixed(2))
+            : value ?? "";
+        })),
+      ];
+      const worksheet = XLSX.utils.aoa_to_sheet(supplierExportRows);
+      const distributionExportRows: (string | number)[][] = [
+        ["MIC Grade", "MIC Limit", ...hviPlusBGrades, "Row Total"],
+        [
+          "+B Limit",
+          "",
+          ...hviPlusBGrades.map((grade) =>
+            hviGradeLimitByParameter.get(JSON.stringify(["+B", grade])) || "—"
+          ),
+          "—",
+        ],
+      ];
+      if (hviMicGrades.length === 0) {
+        distributionExportRows.push([
+          `No HVI grade distribution found for invoice ${hviDistributionInvoiceFilter.trim() || "—"}.`,
+        ]);
+      } else {
+        hviMicGrades.forEach((micGrade) => distributionExportRows.push([
+          micGrade,
+          hviGradeLimitByParameter.get(JSON.stringify(["MIC", micGrade])) || "—",
+          ...hviPlusBGrades.map((plusBGrade) =>
+            hviDistributionCounts.get(JSON.stringify([micGrade, plusBGrade])) || 0
+          ),
+          hviDistributionRowTotals.get(micGrade) || 0,
+        ]));
+        distributionExportRows.push([
+          "Column Total",
+          "",
+          ...hviPlusBGrades.map((grade) => hviDistributionColumnTotals.get(grade) || 0),
+          hviDistributionGrandTotal,
+        ]);
+      }
+      const distributionWorksheet = XLSX.utils.aoa_to_sheet(distributionExportRows);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Supplier HVI Results");
+      XLSX.utils.book_append_sheet(workbook, distributionWorksheet, "HVI Grade Distribution");
+      const supplierInvoiceSuffix = supplierHviInvoiceFilter.trim().replace(/[^\w.-]+/g, "_");
+      const distributionInvoiceSuffix = hviDistributionInvoiceFilter.trim().replace(/[^\w.-]+/g, "_");
+      XLSX.writeFile(
+        workbook,
+        `HVI_Results_${supplierInvoiceSuffix || "Filtered"}_${distributionInvoiceSuffix || "Filtered"}.xlsx`
+      );
+      setSupplierHviExportError("");
+    } catch (downloadError) {
+      console.error("HVI results export failed:", downloadError);
+      setSupplierHviExportError(
+        downloadError instanceof Error ? downloadError.message : "Failed to download HVI results and grade distribution."
+      );
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
@@ -1229,11 +1644,13 @@ export default function ImportedCottonManagement({
         </div>
       )}
 
-      <div className="flex gap-2 border-b border-gray-200" role="tablist" aria-label="Imported cotton views">
+      <div className="flex flex-wrap gap-2 border-b border-gray-200" role="tablist" aria-label="Imported cotton views">
         {([
           { id: "dashboard", label: "Dashboard" },
           { id: "details", label: "Details" },
           { id: "summary", label: "Summary" },
+          { id: "lot-stock", label: "Lot Current Stock" },
+          { id: "hvi-results", label: "HVI Results" },
         ] as const).map((tab) => (
           <button
             key={tab.id}
@@ -1252,7 +1669,260 @@ export default function ImportedCottonManagement({
         ))}
       </div>
 
-      {activeTab === "summary" ? (
+      {activeTab === "hvi-results" ? (
+        <section className="space-y-6" role="tabpanel" aria-label="HVI Results">
+          <section className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <h3 className="text-lg font-semibold text-gray-800">Supplier HVI Results</h3>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="space-y-1 text-sm font-medium text-gray-700">
+                <span>Variety</span>
+                <select
+                  value={hviVarietyFilter}
+                  onChange={(event) => {
+                    setHviVarietyFilter(event.target.value);
+                    setHviContractFilters([]);
+                    setSupplierHviInvoiceFilter("");
+                    setHviDistributionInvoiceFilter("");
+                  }}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+                >
+                  <option value="">All varieties</option>
+                  {hviVarietyOptions.map((variety) => <option key={variety} value={variety}>{variety}</option>)}
+                </select>
+              </label>
+              <div className="space-y-1 text-sm font-medium text-gray-700">
+                <span className="block">Contract No.</span>
+                <ColumnMultiValueApplyFilter
+                  label="Contract No."
+                  options={hviContractFilterOptions}
+                  selectedValues={hviContractFilters}
+                  includeAllOption
+                  onApply={(values) => {
+                    setHviContractFilters(values);
+                    setSupplierHviInvoiceFilter("");
+                    setHviDistributionInvoiceFilter("");
+                  }}
+                />
+              </div>
+              <label className="space-y-1 text-sm font-medium text-gray-700">
+                <span>Invoice No.</span>
+                <input
+                  type="text"
+                  list="supplier-hvi-invoice-suggestions"
+                  value={supplierHviInvoiceFilter}
+                  onChange={(event) => {
+                    setSupplierHviInvoiceFilter(event.target.value);
+                    setHviDistributionInvoiceFilter(event.target.value);
+                  }}
+                  placeholder="Type an invoice number"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                />
+                <datalist id="supplier-hvi-invoice-suggestions">
+                  {supplierHviInvoiceOptions.map((invoiceNo) => <option key={invoiceNo} value={invoiceNo} />)}
+                </datalist>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <ColumnMultiValueApplyFilter
+                label="Parameters"
+                options={SUPPLIER_HVI_PARAMETER_COLUMNS.map((column) => ({
+                  value: column.key,
+                  label: column.label,
+                }))}
+                selectedValues={selectedHviParameters}
+                includeAllOption
+                onApply={setSelectedHviParameters}
+              />
+              <button
+                type="button"
+                aria-label="Download HVI results and grade distribution as Excel"
+                title="Download both HVI tables in Excel"
+                onClick={downloadSupplierHviExcel}
+                disabled={supplierHviResults.length === 0 && hviDistributionRows.length === 0}
+                className="inline-flex items-center gap-2 rounded-lg border border-green-700 bg-white px-3 py-2 text-sm font-semibold text-green-800 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-5 w-5"
+                >
+                  <path d="M4 3h11l5 5v13H4z" />
+                  <path d="M15 3v6h5" />
+                  <path d="m7 12 5 7m0-7-5 7" />
+                </svg>
+                Excel
+              </button>
+            </div>
+            {supplierHviExportError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {supplierHviExportError}
+              </p>
+            )}
+            {supplierHviError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {supplierHviError}
+              </p>
+            )}
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
+                <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+                  <tr>
+                    {visibleSupplierHviColumns.map((column) => (
+                      <th key={column.key} className="whitespace-nowrap px-3 py-2 font-semibold">{column.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {supplierHviLoading ? (
+                    <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">Loading supplier HVI results...</td></tr>
+                  ) : !supplierHviInvoiceOptions.includes(supplierHviInvoiceFilter.trim()) ? (
+                    <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">Select an invoice number from imported cotton details to view results.</td></tr>
+                  ) : supplierHviResults.length === 0 ? (
+                    <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">No supplier HVI results found for this invoice.</td></tr>
+                  ) : supplierHviResults.map((row) => (
+                    <tr key={row.lot_no} className="text-gray-700">
+                      {visibleSupplierHviColumns.map((column) => {
+                        const value = row[column.key];
+                        return (
+                          <td key={column.key} className="whitespace-nowrap px-3 py-2">
+                            {formatSupplierHviValue(column.key, value)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-800">HVI Grade Distribution</h3>
+                <p className="text-sm text-gray-600">Bale counts by MIC and +B grade.</p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="space-y-1 text-sm font-medium text-gray-700">
+                  <span>Invoice No.</span>
+                  <input
+                    type="text"
+                    list="hvi-distribution-invoice-suggestions"
+                    value={hviDistributionInvoiceFilter}
+                    onChange={(event) => setHviDistributionInvoiceFilter(event.target.value)}
+                    placeholder="Select invoice"
+                    className="block rounded-lg border border-gray-300 px-3 py-2"
+                  />
+                  <datalist id="hvi-distribution-invoice-suggestions">
+                    {supplierHviInvoiceOptions.map((invoiceNo) => <option key={invoiceNo} value={invoiceNo} />)}
+                  </datalist>
+                </label>
+                <button
+                  type="button"
+                  onClick={refreshHviResults}
+                  disabled={
+                    hviDistributionLoading ||
+                    !supplierHviInvoiceOptions.includes(hviDistributionInvoiceFilter.trim())
+                  }
+                  className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Refresh
+                </button>
+              </div>
+            </div>
+            {hviDistributionError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {hviDistributionError}
+              </p>
+            )}
+            {hviGradeMasterError && (
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {hviGradeMasterError}
+              </p>
+            )}
+            {hviGradeMasterLoading && (
+              <p role="status" className="text-sm text-gray-600">Loading grade limits...</p>
+            )}
+            <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <table className="min-w-full border-collapse text-center text-sm">
+                <thead>
+                  <tr className="bg-gray-50 text-center text-gray-700">
+                    <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">MIC Grade</th>
+                    <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">MIC Limit</th>
+                    {hviPlusBGrades.map((grade) => (
+                      <th key={grade} className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">{grade}</th>
+                    ))}
+                    <th className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">Row Total</th>
+                  </tr>
+                  <tr className="bg-gray-50 text-gray-600">
+                    <th colSpan={2} className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">+B Limit</th>
+                    {hviPlusBGrades.map((grade) => (
+                      <th key={grade} className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center font-normal">
+                        {hviGradeLimitByParameter.get(JSON.stringify(["+B", grade])) || "—"}
+                      </th>
+                    ))}
+                    <th className="border border-gray-300 px-3 py-2 text-center">—</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!supplierHviInvoiceOptions.includes(hviDistributionInvoiceFilter.trim()) ? (
+                    <tr>
+                      <td colSpan={hviPlusBGrades.length + 3} className="border border-gray-300 px-3 py-6 text-center text-gray-500">
+                        Select an invoice number to view its grade distribution.
+                      </td>
+                    </tr>
+                  ) : hviDistributionLoading ? (
+                    <tr>
+                      <td colSpan={hviPlusBGrades.length + 3} className="border border-gray-300 px-3 py-6 text-center text-gray-500">
+                        Loading grade distribution...
+                      </td>
+                    </tr>
+                  ) : hviMicGrades.length === 0 ? (
+                    <tr>
+                      <td colSpan={hviPlusBGrades.length + 3} className="border border-gray-300 px-3 py-6 text-center text-gray-500">
+                        No HVI grade distribution found for this invoice.
+                      </td>
+                    </tr>
+                  ) : (
+                    <>
+                      {hviMicGrades.map((micGrade) => (
+                        <tr key={micGrade} className="text-gray-700">
+                          <th scope="row" className="whitespace-nowrap border border-gray-300 bg-gray-50 px-3 py-2 text-center font-semibold">{micGrade}</th>
+                          <td className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">
+                            {hviGradeLimitByParameter.get(JSON.stringify(["MIC", micGrade])) || "—"}
+                          </td>
+                          {hviPlusBGrades.map((plusBGrade) => (
+                            <td key={plusBGrade} className="border border-gray-300 px-3 py-2 text-center">
+                              {hviDistributionCounts.get(JSON.stringify([micGrade, plusBGrade])) || 0}
+                            </td>
+                          ))}
+                          <td className="border border-gray-300 bg-gray-50 px-3 py-2 text-center font-semibold">
+                            {hviDistributionRowTotals.get(micGrade) || 0}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-gray-100 font-bold">
+                        <th scope="row" colSpan={2} className="whitespace-nowrap border border-gray-300 px-3 py-2 text-center">Column Total</th>
+                        {hviPlusBGrades.map((grade) => (
+                          <td key={grade} className="border border-gray-300 px-3 py-2 text-center">
+                            {hviDistributionColumnTotals.get(grade) || 0}
+                          </td>
+                        ))}
+                        <td className="border border-gray-300 px-3 py-2 text-center">{hviDistributionGrandTotal}</td>
+                      </tr>
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      ) : activeTab === "summary" ? (
         <section className="space-y-4" role="tabpanel">
           {showStockMatch ? (
             <div className="space-y-4">
@@ -1396,6 +2066,28 @@ export default function ImportedCottonManagement({
                   }))}
                 />
               ))}
+              <button
+                type="button"
+                onClick={downloadSummaryExcel}
+                disabled={loading || Boolean(error) || summaryRows.length === 0}
+                aria-label="Download imported cotton summary as Excel"
+                title="Download summary as Excel"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-green-200 bg-white text-green-700 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-5 w-5"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6M8 13l4 5m0-5-4 5m8-5v5" />
+                </svg>
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -1474,11 +2166,29 @@ export default function ImportedCottonManagement({
         </section>
       ) : activeTab === "dashboard" ? (
         <div className="space-y-6" role="tabpanel">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <ColumnMultiValueApplyFilter
+              label="Variety"
+              options={getFilterOptions(IMPORTED_COTTON_VARIETY_FIELD)}
+              selectedValues={dashboardVarietyFilters}
+              includeAllOption
+              onApply={setDashboardVarietyFilters}
+            />
+            <ColumnMultiValueApplyFilter
+              label="Scheme"
+              options={getFilterOptions(IMPORTED_COTTON_SCHEME_FIELD)}
+              selectedValues={dashboardSchemeFilters}
+              includeAllOption
+              onApply={setDashboardSchemeFilters}
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { label: "Imported lots", value: records.length.toLocaleString() },
-              { label: "Original stock", value: totalOriginalStock.toLocaleString() },
-              { label: "Current stock", value: totalCurrentStock.toLocaleString() },
+              { label: "Original Stock", value: formatStockAmount(dashboardOriginalStock) },
+              { label: "Current Stock", value: formatStockAmount(dashboardCurrentStock) },
+              { label: "Planned Stock", value: formatStockAmount(dashboardPlannedStock) },
+              { label: "Balance", value: formatStockAmount(dashboardBalance) },
             ].map(({ label, value }) => (
               <div key={label} className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
                 <p className="text-sm text-gray-500">{label}</p>
@@ -1500,32 +2210,122 @@ export default function ImportedCottonManagement({
                     <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                       <div
                         className="h-full rounded-full bg-red-500"
-                        style={{ width: `${totalCurrentStock ? (stock / totalCurrentStock) * 100 : 0}%` }}
+                        style={{ width: `${dashboardCurrentStock ? (stock / dashboardCurrentStock) * 100 : 0}%` }}
                       />
                     </div>
                   </div>
                 ))}
                 {!loading && Object.keys(schemeBreakdown).length === 0 && (
-                  <p className="text-sm text-gray-500">No imported cotton records found.</p>
+                  <p className="text-sm text-gray-500">No records match the selected filters.</p>
                 )}
               </div>
             </section>
 
             <section className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
               <h3 className="font-semibold text-gray-800">Supplier data</h3>
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <div className="flex items-center justify-between rounded-md bg-gray-50 px-4 py-3">
-                  <span className="text-sm text-gray-600">Data received</span>
+                  <span className="text-sm text-gray-600">Invoices received</span>
                   <span className="font-semibold text-gray-800">{supplierDataReceivedCount}</span>
                 </div>
-                <div className="flex items-center justify-between rounded-md bg-gray-50 px-4 py-3">
-                  <span className="text-sm text-gray-600">Awaiting data</span>
-                  <span className="font-semibold text-gray-800">{records.length - supplierDataReceivedCount}</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAwaitingSupplierInvoices(true)}
+                  disabled={awaitingSupplierInvoices.length === 0}
+                  aria-haspopup="dialog"
+                  className="flex items-center justify-between rounded-md bg-gray-50 px-4 py-3 text-left hover:bg-gray-100 disabled:cursor-default disabled:hover:bg-gray-50"
+                >
+                  <span>
+                    <span className="block text-sm text-gray-600">Awaiting data</span>
+                    <span className="mt-1 block text-xs text-gray-500">Click to view invoices</span>
+                  </span>
+                  <span className="font-semibold text-gray-800">{loading ? "..." : awaitingSupplierInvoices.length}</span>
+                </button>
               </div>
             </section>
           </div>
+          {showAwaitingSupplierInvoices && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="awaiting-supplier-invoices-title"
+                className="max-h-[85vh] w-full max-w-3xl overflow-hidden rounded-xl bg-white shadow-xl"
+              >
+                <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-5 py-4">
+                  <div>
+                    <h3 id="awaiting-supplier-invoices-title" className="text-lg font-semibold text-gray-800">
+                      Invoices Awaiting Supplier HVI Results
+                    </h3>
+                    <p className="mt-1 text-sm text-gray-600">
+                      These imported invoices do not have Supplier Data Received checked. Matching Supplier HVI Results are marked automatically.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close awaiting invoices"
+                    onClick={() => setShowAwaitingSupplierInvoices(false)}
+                    className="rounded px-2 py-1 text-xl leading-none text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+                  >
+                    &times;
+                  </button>
+                </div>
+                <div className="max-h-[65vh] overflow-auto p-5">
+                  <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
+                    <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+                      <tr>
+                        {["Invoice No.", "Variety", "Contract No."].map((column) => (
+                          <th key={column} className="whitespace-nowrap px-4 py-3 font-semibold">{column}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {awaitingSupplierInvoices.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="px-4 py-6 text-center text-gray-500">
+                            All filtered invoices have supplier HVI results.
+                          </td>
+                        </tr>
+                      ) : awaitingSupplierInvoices.map((invoice) => (
+                        <tr key={invoice.invoiceNo} className="text-gray-700">
+                          <td className="px-4 py-3 font-medium">{invoice.invoiceNo}</td>
+                          <td className="px-4 py-3">{invoice.variety || "—"}</td>
+                          <td className="px-4 py-3">{invoice.contractNo || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowAwaitingSupplierInvoices(false)}
+                    className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    Close
+                  </button>
+                  {canAccessPage(user, "cotton-distribution") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAwaitingSupplierInvoices(false);
+                        onOpenCottonDistribution();
+                      }}
+                      className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800"
+                    >
+                      Go to Cotton Distribution
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
         </div>
+      ) : activeTab === "lot-stock" ? (
+        <LotNowCurrentStockTable
+          includeArrivalDate
+          arrivalDateMatch="invoice-no"
+        />
       ) : (
         <section className="space-y-4" role="tabpanel">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1613,13 +2413,44 @@ export default function ImportedCottonManagement({
                 HVI Data
               </label>
               {permissions.canAdd && (
-                <button
-                  type="button"
-                  onClick={openCreateForm}
-                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
-                >
-                  Add
-                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={showAddMenu}
+                    onClick={() => setShowAddMenu((open) => !open)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+                  >
+                    Add
+                    <span aria-hidden="true">▾</span>
+                  </button>
+                  {showAddMenu && (
+                    <div role="menu" className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-gray-200 bg-white p-1 shadow-xl">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowAddMenu(false);
+                          openCreateForm();
+                        }}
+                        className="w-full rounded px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                      >
+                        Add Row
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowAddMenu(false);
+                          setShowLotNowStockModal(true);
+                        }}
+                        className="w-full rounded px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                      >
+                        Lot Now Stock
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
               <div className="relative">
                 <button
@@ -1672,15 +2503,37 @@ export default function ImportedCottonManagement({
             </button>
           )}
           <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
+            {!loading && !error && filteredRecords.length > 0 && (
+              <div role="group" aria-label="Filtered subtotals and HVI averages" className="border-b border-yellow-300 bg-yellow-100">
+                <div
+                  className="grid divide-x divide-yellow-200 text-center text-sm font-semibold text-gray-800"
+                  style={{
+                    gridTemplateColumns: detailsColumnWidths.length === fieldsAfterOtherToggle.length + 1
+                      ? detailsColumnWidths.map((width) => `${width}px`).join(" ")
+                      : `repeat(${fieldsAfterOtherToggle.length + 1}, minmax(9rem, 1fr))`,
+                  }}
+                >
+                  {fieldsAfterOtherToggle.map((field) => (
+                    <div key={field.name} className="whitespace-nowrap px-4 py-3">
+                      {detailsNumericAggregates.get(field.name) || ""}
+                    </div>
+                  ))}
+                  <div className="px-4 py-3" />
+                </div>
+              </div>
+            )}
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
                 <tr>
-                  {fieldsAfterOtherToggle.map((field) => {
+                  {fieldsAfterOtherToggle.map((field, index) => {
                     const selectedValues = columnFilters[field.name] || [];
                     const numericFilter = numericFilters[field.name];
                     return (
                       <th
                         key={field.name}
+                        ref={(cell) => {
+                          detailsHeaderCellRefs.current[index] = cell;
+                        }}
                         aria-sort={sortBy === field.name
                           ? (sortDirection === "asc" ? "ascending" : "descending")
                           : "none"}
@@ -1734,7 +2587,14 @@ export default function ImportedCottonManagement({
                       </th>
                     );
                   })}
-                  <th className="sticky right-0 bg-gray-50 px-4 py-3 font-semibold">Actions</th>
+                  <th
+                    ref={(cell) => {
+                      detailsHeaderCellRefs.current[fieldsAfterOtherToggle.length] = cell;
+                    }}
+                    className="sticky right-0 bg-gray-50 px-4 py-3 font-semibold"
+                  >
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -1749,12 +2609,12 @@ export default function ImportedCottonManagement({
                 ) : sortedRecords.map((record) => (
                   <tr key={record.id} className="text-gray-700">
                     {fieldsAfterOtherToggle.map((field) => (
-                      <td key={field.name} className="whitespace-nowrap px-4 py-3">
+                      <td key={field.name} className="whitespace-nowrap px-4 py-3 text-center">
                         {formatRecordValue(getImportedCottonFieldValue(record, field), field)}
                       </td>
                     ))}
                     <td className="sticky right-0 whitespace-nowrap bg-white px-4 py-3">
-                      <div className="flex gap-3">
+                      <div className="flex justify-center gap-3">
                         {permissions.canEdit && (
                           <button
                             type="button"
@@ -1785,6 +2645,13 @@ export default function ImportedCottonManagement({
             Showing {filteredRecords.length} of {records.length} imported cotton record(s)
           </p>
         </section>
+      )}
+
+      {showLotNowStockModal && (
+        <LotNowCurrentStockUploadModal
+          onClose={() => setShowLotNowStockModal(false)}
+          onUploadSuccess={() => void loadRecords()}
+        />
       )}
 
       {showForm && (
@@ -1912,6 +2779,22 @@ export default function ImportedCottonManagement({
                             </span>
                           )}
                         </label>
+                      ) : field.name === "date_of_arrival" ? (
+                        <label key={field.name} className="block text-sm text-gray-700">
+                          <span className="mb-1 block">{field.label}</span>
+                          <input
+                            id="imported-cotton-date_of_arrival"
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="dd-mm-yyyy"
+                            value={formValues[field.name]}
+                            onChange={(event) => setFormValues((current) => ({
+                              ...current,
+                              [field.name]: event.target.value,
+                            }))}
+                            className="w-full rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
+                          />
+                        </label>
                       ) : (
                         <label key={field.name} className="block text-sm text-gray-700">
                           <span className="mb-1 flex items-center justify-between">
@@ -1923,13 +2806,17 @@ export default function ImportedCottonManagement({
                             step={field.type === "number" ? "any" : field.type === "integer" ? "1" : undefined}
                             required={field.required}
                             value={field.name === "balance"
-                              ? String(getCalculatedBalance(formValues.original_stock, formValues.planned_stock) ?? "")
+                              ? !editingId && !formValues.date_of_arrival.trim()
+                                ? ""
+                                : String(getCalculatedBalance(formValues.original_stock, formValues.planned_stock) ?? "")
                               : field.name === "status"
-                                ? getImportedCottonStatus(
-                                  formValues.original_stock,
-                                  formValues.current_stock,
-                                  formValues.planned_stock,
-                                )
+                                ? !editingId && !formValues.date_of_arrival.trim()
+                                  ? "upcoming"
+                                  : getImportedCottonStatus(
+                                    formValues.original_stock,
+                                    formValues.current_stock,
+                                    formValues.planned_stock,
+                                  )
                                 : formValues[field.name]}
                             readOnly={field.readOnly}
                             onChange={(event) => setFormValues((current) => ({

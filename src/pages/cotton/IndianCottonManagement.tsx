@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import IndianCottonUploadModal from "./IndianCottonUploadModal";
 import IndianCottonArrivalUploadModal from "./IndianCottonArrivalUploadModal";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 import IndianCottonWeightShortageUploadModal from "./IndianCottonWeightShortageUploadModal";
 import IndianCottonColumnUpdaterModal from "./IndianCottonColumnUpdaterModal";
 import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
@@ -15,6 +16,7 @@ import IndianCottonBalesMatching from "./IndianCottonBalesMatching";
 import IndianCottonLimits from "./IndianCottonLimits";
 import IndianCottonTrendReport from "./IndianCottonTrendReport";
 import IndianCottonTracker from "./IndianCottonTracker";
+import LotNowCurrentStockTable from "./LotNowCurrentStockTable";
 import {
   formatIndianCottonCgValue,
   formatIndianCottonNumericValue,
@@ -567,6 +569,7 @@ export default function IndianCottonManagement({
   const [showCottonTracker, setShowCottonTracker] = useState(false);
   const [showAnalysisPage, setShowAnalysisPage] = useState(false);
   const [showBalesMatchingPage, setShowBalesMatchingPage] = useState(false);
+  const [showCurrentStockNow, setShowCurrentStockNow] = useState(false);
   const [showLimitsModal, setShowLimitsModal] = useState(false);
   const [analysisLimitsRefreshKey, setAnalysisLimitsRefreshKey] = useState(0);
   const [testingHistoryMonth, setTestingHistoryMonth] = useState(() => {
@@ -640,7 +643,11 @@ export default function IndianCottonManagement({
         throw new Error("This category exceeds Excel's 1,048,575 data-row limit.");
       }
 
-      const worksheet = XLSX.utils.json_to_sheet(result.data, { header: result.columns });
+      const templateRows = result.data.map((row: Record<string, unknown>) => ({
+        ...row,
+        "Arrival date": formatDateDdMmYy(row["Arrival date"]),
+      }));
+      const worksheet = XLSX.utils.json_to_sheet(templateRows, { header: result.columns });
       const instructions = XLSX.utils.aoa_to_sheet([
         ["Cotton Arrival Category Template"],
         ["Edit the Cotton Arrival worksheet and keep all column headers unchanged."],
@@ -711,17 +718,19 @@ export default function IndianCottonManagement({
           arrivalDate: string | null;
           category: string;
           categoryType: string;
+          godown: string;
         }, index: number) => ({
           Index: index + 1,
           BARGAINNO: bargain.bargainNo,
-          "Arrival date": bargain.arrivalDate,
+          "Arrival date": formatDateDdMmYy(bargain.arrivalDate),
           Category: bargain.category,
           "Category Type": bargain.categoryType,
+          Godown: bargain.godown,
           Sampled: "No",
         }),
       );
       const worksheet = XLSX.utils.json_to_sheet(rows, {
-        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Sampled"],
+        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Godown", "Sampled"],
       });
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Sampling");
@@ -755,7 +764,7 @@ export default function IndianCottonManagement({
           arrivalLots: number;
           testedLots: number;
         }) => ({
-          Date: item.date,
+          Date: formatDateDdMmYy(item.date),
           "Lots as per Arrival": item.arrivalLots,
           "Lots Tested": item.testedLots,
         }),
@@ -955,6 +964,9 @@ export default function IndianCottonManagement({
       const exportRows = rows.map((row, index) => ({
         "Index No.": index + 1,
         ...row,
+        "Arrival date": formatDateDdMmYy(row["Arrival date"]),
+        "Testing Date": formatDateDdMmYy(row["Testing Date"]),
+        "Afis Testing   Date": formatDateDdMmYy(row["Afis Testing   Date"]),
         ...(row.CG === null || row.CG === undefined ? {} : { CG: formatIndianCottonCgValue(row.CG) }),
       }));
       const worksheet = XLSX.utils.json_to_sheet(exportRows, {
@@ -1248,7 +1260,16 @@ export default function IndianCottonManagement({
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-lg font-bold text-gray-800">Cotton by Category</h3>
+            <h3 className="text-lg font-bold text-gray-800">
+              Cotton by Category
+              {!loadingSummary && (
+                <span className="ml-1">
+                  ({summary.categories
+                    .reduce((total, item) => total + item.bales, 0)
+                    .toLocaleString("en-IN", { maximumFractionDigits: 2 })} bales)
+                </span>
+              )}
+            </h3>
             <p className="mt-1 text-sm text-gray-500">Record counts grouped by category and category type.</p>
           </div>
           <div className="flex shrink-0 items-center gap-3">
@@ -1895,6 +1916,8 @@ export default function IndianCottonManagement({
                             ? "—"
                             : column === "CG"
                               ? formatIndianCottonCgValue(value)
+                              : REPORT_DATE_FILTER_COLUMNS.has(column)
+                              ? formatDateDdMmYy(value) || "—"
                               : REPORT_DECIMAL_COLUMNS.has(column)
                               ? formatIndianCottonNumericValue(value)
                               : String(value)}
@@ -2036,6 +2059,13 @@ export default function IndianCottonManagement({
           <IndianCottonTracker onBack={() => setShowCottonTracker(false)} />
         ) : showBalesMatchingPage ? (
           <IndianCottonBalesMatching onBack={() => setShowBalesMatchingPage(false)} />
+        ) : showCurrentStockNow ? (
+          <LotNowCurrentStockTable
+            title="Current Stock (Now)"
+            onBack={() => setShowCurrentStockNow(false)}
+            defaultTyprII="D"
+            includeArrivalDate
+          />
         ) : (
         <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
           <div>
@@ -2187,6 +2217,29 @@ export default function IndianCottonManagement({
                 <path d="m17 4 3 3-3 3" />
                 <path d="M20 17H7l3 3" />
                 <path d="m7 20-3-3 3-3" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCurrentStockNow(true)}
+              className="flex min-h-28 items-center justify-between gap-4 rounded-xl border border-green-100 bg-green-50 p-5 text-left transition hover:border-green-200 hover:bg-green-100"
+            >
+              <div>
+                <p className="text-sm font-bold text-green-700">Current Stock (Now)</p>
+                <p className="mt-1 text-sm text-gray-600">View current Lot Now Stock records</p>
+              </div>
+              <svg
+                aria-hidden="true"
+                className="h-7 w-7 shrink-0 text-green-700"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 7h18v13H3z" />
+                <path d="M7 7V4h10v3M7 12h10M7 16h6" />
               </svg>
             </button>
           </div>

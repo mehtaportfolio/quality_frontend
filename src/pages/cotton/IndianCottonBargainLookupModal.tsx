@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { API_BASE_URL } from "../../config";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 import {
   formatIndianCottonCgValue,
   formatIndianCottonNumericValue,
@@ -52,7 +53,7 @@ function toInputValue(column: string, value: unknown): string {
   if (value === null || value === undefined) return "";
   if (column === "CG") return formatIndianCottonCgValue(value);
   const stringValue = String(value);
-  return DATE_COLUMNS.has(column) ? stringValue.slice(0, 10) : stringValue;
+  return DATE_COLUMNS.has(column) ? formatDateDdMmYy(stringValue) : stringValue;
 }
 
 export default function IndianCottonBargainLookupModal({

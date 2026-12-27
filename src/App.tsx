@@ -277,7 +277,11 @@ function App() {
             />
           )}
           {activeTab === "imported-cotton-management" && canAccessPage(user, "imported-cotton-management") && (
-            <ImportedCottonManagement user={user} onBack={() => setActiveTab("cotton")} />
+            <ImportedCottonManagement
+              user={user}
+              onBack={() => setActiveTab("cotton")}
+              onOpenCottonDistribution={() => setActiveTab("cotton-distribution")}
+            />
           )}
           {activeTab === "complaint" && canAccessPage(user, "complaint") && <Complaint user={user} />}
           {activeTab === "dispatch" && canAccessPage(user, "dispatch") && <Dispatch user={user} />}

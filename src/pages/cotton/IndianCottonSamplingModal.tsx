@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 
 interface PendingSamplingBargain {
   bargainNo: string;
   arrivalDate: string | null;
   category: string;
   categoryType: string;
+  godown: string;
 }
 
 interface SamplingCategoryFilter {
@@ -114,13 +116,14 @@ export default function IndianCottonSamplingModal({
       const rows = sortedBargains.map(({ bargain }, index) => ({
         Index: index + 1,
         BARGAINNO: bargain.bargainNo,
-        "Arrival date": bargain.arrivalDate || "—",
+        "Arrival date": formatDateDdMmYy(bargain.arrivalDate) || "—",
         Category: bargain.category,
         "Category Type": bargain.categoryType,
+        Godown: bargain.godown,
         Sampled: mode === "completed" ? "Done" : "No",
       }));
       const worksheet = XLSX.utils.json_to_sheet(rows, {
-        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Sampled"],
+        header: ["Index", "BARGAINNO", "Arrival date", "Category", "Category Type", "Godown", "Sampled"],
       });
       const workbook = XLSX.utils.book_new();
       const samplingStatus = mode === "completed" ? "Completed" : "Pending";
@@ -283,7 +286,7 @@ export default function IndianCottonSamplingModal({
                         {bargain.bargainNo}
                       </td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">
-                        {bargain.arrivalDate || "—"}
+                        {formatDateDdMmYy(bargain.arrivalDate) || "—"}
                       </td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.category}</td>
                       <td className="whitespace-nowrap border-b border-gray-100 px-3 py-3 text-gray-700">{bargain.categoryType}</td>

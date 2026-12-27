@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 
 export type IndianCottonStatusKey = "pendingResults" | "trashMoisture" | "probeMoisture" | "afis";
 
@@ -135,7 +136,7 @@ export default function IndianCottonPendingModal({
         BARGAINNO: bargain.bargainNo,
         Category: bargain.category,
         "Category Type": bargain.categoryType,
-        "Arrival date": bargain.arrivalDate ?? "",
+        "Arrival date": formatDateDdMmYy(bargain.arrivalDate),
         "Pending Fields": bargain.missingFields.join(", "),
         "Pending Field Count": bargain.missingFields.length,
       }));

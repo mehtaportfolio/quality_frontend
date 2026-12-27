@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 import {
   formatIndianCottonCgValue,
   formatIndianCottonNumericValue,
@@ -370,7 +371,7 @@ export default function IndianCottonAnalysis({
           "Index No.": index + 1,
           BARGAINNO: row.BARGAINNO ?? "",
           STATION: row.STATION ?? "",
-          "Testing Date": row["Testing Date"] ?? "",
+          "Testing Date": formatDateDdMmYy(row["Testing Date"]),
           ...Object.fromEntries(appliedParameters.map((column) => [
             column,
             column === "CG" ? formatIndianCottonCgValue(row[column]) : row[column] ?? "",
@@ -567,7 +568,7 @@ export default function IndianCottonAnalysis({
         </button>
         {dateFilter && (
           <p className="w-full text-xs text-gray-600">
-            Applied: {dateFilter.column} from {dateFilter.from} to {dateFilter.to}
+            Applied: {dateFilter.column} from {formatDateDdMmYy(dateFilter.from)} to {formatDateDdMmYy(dateFilter.to)}
           </p>
         )}
         {dateFilterError && (
@@ -617,7 +618,9 @@ export default function IndianCottonAnalysis({
                   <td key={column} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-gray-700">
                     {row[column] === null || row[column] === undefined || row[column] === ""
                       ? "—"
-                      : String(row[column])}
+                      : column === "Testing Date"
+                        ? formatDateDdMmYy(row[column])
+                        : String(row[column])}
                   </td>
                 ))}
                 {appliedParameters.map((column) => {

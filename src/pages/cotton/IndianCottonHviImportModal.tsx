@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
+import { formatDateDdMmYy } from "../../utils/dateFormat";
 import { formatIndianCottonCgValue } from "./indianCottonReportConfig";
 
 const HVI_IMPORT_COLUMNS = [
@@ -54,6 +55,9 @@ interface HviImportResult {
   error?: string;
   updated: number;
   unchanged: number;
+  retested: number;
+  retestedBargains: string[];
+  duplicateBargains: string[];
   notFound: string[];
   invalidLotIds: Array<{ row: number; lotId: string }>;
   invalidBaleIds: Array<{ row: number; lotId: string; baleId: string }>;
@@ -64,8 +68,10 @@ interface HviImportResult {
       runNumber: number;
       values: Record<string, string | number>;
       testingDate: string | null;
+      isRetest: boolean;
     }>;
   }>;
+  ignoredRetestValues: Array<{ bargainNo: string; columns: string[] }>;
   skippedRows: number;
 }
 
@@ -74,6 +80,9 @@ interface HviResolutionResult {
   error?: string;
   updated: number;
   unchanged: number;
+  retested: number;
+  retestedBargains: string[];
+  duplicateBargains: string[];
   notFound: string[];
   ambiguousBargains: string[];
 }
@@ -128,12 +137,24 @@ function toIsoDate(value: unknown): string {
     }
   }
 
+  const ddMmYyMatch = /^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/.exec(text);
+  if (ddMmYyMatch) {
+    const day = Number(ddMmYyMatch[1]);
+    const month = Number(ddMmYyMatch[2]);
+    const yearText = ddMmYyMatch[3];
+    const year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
+    const parsedDate = new Date(year, month - 1, day);
+    if (parsedDate.getFullYear() === year && parsedDate.getMonth() === month - 1 && parsedDate.getDate() === day) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
   const parsed = new Date(text);
   if (!Number.isNaN(parsed.getTime())) {
     return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
   }
 
-  throw new Error("Date must be a valid Excel date or YYYY-MM-DD value.");
+  throw new Error("Date must be a valid Excel date or dd-mm-yy value.");
 }
 
 function bargainGroupKey(value: unknown): string {
@@ -164,11 +185,15 @@ function emptyImportResult(): HviImportResult {
     success: true,
     updated: 0,
     unchanged: 0,
+    retested: 0,
+    retestedBargains: [],
+    duplicateBargains: [],
     notFound: [],
     invalidLotIds: [],
     invalidBaleIds: [],
     ambiguousBargains: [],
     duplicateCandidates: [],
+    ignoredRetestValues: [],
     skippedRows: 0,
   };
 }
@@ -176,11 +201,15 @@ function emptyImportResult(): HviImportResult {
 function mergeImportResult(total: HviImportResult, batch: HviImportResult): void {
   total.updated += batch.updated;
   total.unchanged += batch.unchanged;
+  total.retested += batch.retested;
+  total.retestedBargains.push(...batch.retestedBargains);
+  total.duplicateBargains.push(...batch.duplicateBargains);
   total.notFound.push(...batch.notFound);
   total.invalidLotIds.push(...batch.invalidLotIds);
   total.invalidBaleIds.push(...batch.invalidBaleIds);
   total.ambiguousBargains.push(...batch.ambiguousBargains);
   total.duplicateCandidates.push(...batch.duplicateCandidates);
+  total.ignoredRetestValues.push(...batch.ignoredRetestValues);
   total.skippedRows += batch.skippedRows;
 }
 
@@ -209,7 +238,7 @@ export default function IndianCottonHviImportModal({
       ["The earliest Date in each reading batch is used for Testing Date, which is not an HVI parameter."],
       ["MIC CV% uses population standard deviation divided by average MIC, multiplied by 100."],
       ["ColorGrade uses the most frequent value; ties use the lowest grade."],
-      ["All available HVI parameter values and Testing Date from this upload overwrite existing values."],
+      ["Existing results are skipped; changed testing dates or LotID values containing retest are saved as retest results."],
       ["Other template columns are retained for reference and are not imported."],
     ]);
     const workbook = XLSX.utils.book_new();
@@ -333,7 +362,7 @@ export default function IndianCottonHviImportModal({
       setImportResult(totalResult);
       setSelectedDuplicateRuns({});
       setMessage({
-        text: `Import complete: ${totalResult.updated} bargains updated; ${totalResult.unchanged} unchanged.${
+          text: `Import complete: ${totalResult.updated} bargains updated; ${totalResult.retested} retests saved; ${totalResult.duplicateBargains.length} existing results skipped; ${totalResult.unchanged} unchanged.${
           totalResult.duplicateCandidates.length > 0
             ? ` Select an average for each of the ${totalResult.duplicateCandidates.length} duplicate bargains below.`
             : ""
@@ -360,6 +389,7 @@ export default function IndianCottonHviImportModal({
       bargainNo: string;
       values: Record<string, string | number>;
       testingDate: string | null;
+      isRetest: boolean;
     }> = [];
     for (const group of importResult.duplicateCandidates) {
       const selectedOption = group.options[selectedDuplicateRuns[group.bargainNo]];
@@ -367,7 +397,8 @@ export default function IndianCottonHviImportModal({
       selectedRows.push({
         bargainNo: group.bargainNo,
         values: selectedOption.values,
-        testingDate: selectedOption.testingDate
+        testingDate: selectedOption.testingDate,
+        isRetest: selectedOption.isRetest
       });
     }
 
@@ -377,6 +408,9 @@ export default function IndianCottonHviImportModal({
       success: true,
       updated: 0,
       unchanged: 0,
+      retested: 0,
+      retestedBargains: [],
+      duplicateBargains: [],
       notFound: [],
       ambiguousBargains: []
     };
@@ -402,6 +436,9 @@ export default function IndianCottonHviImportModal({
 
           totals.updated += result.updated;
           totals.unchanged += result.unchanged;
+          totals.retested += result.retested;
+          totals.retestedBargains.push(...result.retestedBargains);
+          totals.duplicateBargains.push(...result.duplicateBargains);
           totals.notFound.push(...result.notFound);
           totals.ambiguousBargains.push(...result.ambiguousBargains);
           chunks[index].forEach((row) => resolvedBargains.add(row.bargainNo));
@@ -413,6 +450,9 @@ export default function IndianCottonHviImportModal({
               ...previous,
               updated: previous.updated + totals.updated,
               unchanged: previous.unchanged + totals.unchanged,
+              retested: previous.retested + totals.retested,
+              retestedBargains: [...new Set([...previous.retestedBargains, ...totals.retestedBargains])],
+              duplicateBargains: [...new Set([...previous.duplicateBargains, ...totals.duplicateBargains])],
               notFound: [...new Set([...previous.notFound, ...totals.notFound])],
               ambiguousBargains: [...new Set([...previous.ambiguousBargains, ...totals.ambiguousBargains])],
               duplicateCandidates: previous.duplicateCandidates.filter(
@@ -424,7 +464,7 @@ export default function IndianCottonHviImportModal({
           throw new Error(
             `Duplicate selection batch ${index + 1} of ${chunks.length} failed. ` +
             `${completedChunks} earlier batch(es) completed. ${reason} ` +
-            "You can retry safely; the upload reapplies its HVI parameter values and Testing Date."
+            "You can retry safely; completed bargains follow the duplicate and retest rules."
           );
         }
       }
@@ -433,6 +473,9 @@ export default function IndianCottonHviImportModal({
         ...previous,
         updated: previous.updated + totals.updated,
         unchanged: previous.unchanged + totals.unchanged,
+        retested: previous.retested + totals.retested,
+        retestedBargains: [...new Set([...previous.retestedBargains, ...totals.retestedBargains])],
+        duplicateBargains: [...new Set([...previous.duplicateBargains, ...totals.duplicateBargains])],
         notFound: [...new Set([...previous.notFound, ...totals.notFound])],
         ambiguousBargains: [...new Set([...previous.ambiguousBargains, ...totals.ambiguousBargains])],
         duplicateCandidates: previous.duplicateCandidates.filter(
@@ -441,7 +484,7 @@ export default function IndianCottonHviImportModal({
       } : previous);
       setSelectedDuplicateRuns({});
       setMessage({
-        text: `Selected results saved: ${totals.updated} bargains updated; ${totals.unchanged} unchanged.`,
+        text: `Selected results processed: ${totals.updated} bargains updated; ${totals.retested} retests saved; ${totals.duplicateBargains.length} existing results skipped.`,
         type: "success",
       });
       onUploadSuccess();
@@ -536,8 +579,28 @@ export default function IndianCottonHviImportModal({
             <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
               <p>
                 <span className="font-semibold">{importResult.updated}</span> bargains updated;{" "}
+                <span className="font-semibold">{importResult.retested}</span> retests saved;{" "}
+                <span className="font-semibold">{importResult.duplicateBargains.length}</span> existing results skipped;{" "}
                 <span className="font-semibold">{importResult.unchanged}</span> unchanged.
               </p>
+              {importResult.duplicateBargains.length > 0 && (
+                <div>
+                  <h3 className="font-bold text-amber-800">
+                    Bargains skipped because results are already available ({importResult.duplicateBargains.length})
+                  </h3>
+                  <ul className="mt-1 max-h-32 list-inside list-disc overflow-y-auto text-amber-900">
+                    {importResult.duplicateBargains.map((bargainNo, index) => (
+                      <li key={`${bargainNo}-${index}`}>{bargainNo}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {importResult.retestedBargains.length > 0 && (
+                <div>
+                  <h3 className="font-bold text-blue-800">Retest results saved</h3>
+                  <p className="text-blue-900">{importResult.retestedBargains.join(", ")}</p>
+                </div>
+              )}
               {importResult.notFound.length > 0 && (
                 <div>
                   <h3 className="font-bold text-amber-800">Bargain numbers not found ({importResult.notFound.length})</h3>
@@ -592,6 +655,7 @@ export default function IndianCottonHviImportModal({
                       <th className="px-3 py-2">Bargain No</th>
                       <th className="px-3 py-2">Reading batch</th>
                       <th className="px-3 py-2">Testing Date</th>
+                      <th className="px-3 py-2">Retest</th>
                       {DUPLICATE_RESULT_COLUMNS.map((column) => (
                         <th key={column.column} className="px-3 py-2">{column.label}</th>
                       ))}
@@ -615,7 +679,8 @@ export default function IndianCottonHviImportModal({
                           </td>
                           <td className="px-3 py-2 font-semibold">{group.bargainNo}</td>
                           <td className="px-3 py-2">Batch {option.runNumber}</td>
-                          <td className="px-3 py-2">{option.testingDate ?? "-"}</td>
+                          <td className="px-3 py-2">{formatDateDdMmYy(option.testingDate) || "-"}</td>
+                          <td className="px-3 py-2">{option.isRetest ? "Yes" : "No"}</td>
                           {DUPLICATE_RESULT_COLUMNS.map((column) => (
                             <td key={column.column} className="px-3 py-2">
                               {column.column === "CG"

@@ -70,11 +70,21 @@ function normalizeDate(value: unknown, column: string, rowNumber: number) {
     month = parsed.m;
     day = parsed.d;
   } else {
-    const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(value).trim());
-    if (!match) throw new Error(`Row ${rowNumber}: "${column}" must use YYYY-MM-DD format.`);
-    year = Number(match[1]);
-    month = Number(match[2]);
-    day = Number(match[3]);
+    const text = String(value).trim();
+    const ddMmYyMatch = /^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/.exec(text);
+    const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+    const match = ddMmYyMatch || isoMatch;
+    if (!match) throw new Error(`Row ${rowNumber}: "${column}" must use dd-mm-yy format.`);
+    if (ddMmYyMatch) {
+      day = Number(ddMmYyMatch[1]);
+      month = Number(ddMmYyMatch[2]);
+      const yearText = ddMmYyMatch[3];
+      year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
+    } else {
+      year = Number(isoMatch![1]);
+      month = Number(isoMatch![2]);
+      day = Number(isoMatch![3]);
+    }
   }
 
   const parsedDate = new Date(Date.UTC(year, month - 1, day));
@@ -190,7 +200,7 @@ export default function IndianCottonColumnUpdaterModal({
         ["Current values are included for every bargain. Edit selected columns as needed."],
         ["Arrival date is included for reference; it is updated only if selected under Columns to update."],
         ["Blank cells are ignored; nonblank values replace the current values."],
-        ["Enter dates in YYYY-MM-DD format and numeric fields as numbers."],
+        ["Enter dates in dd-mm-yy format (example: 26-12-26). Numeric fields must be numbers."],
       ]);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Column Updates");

@@ -39,6 +39,22 @@ function formatArrivalDate(value: unknown): string | null {
   }
 
   const dateText = String(value).trim();
+  const ddMmYyMatch = /^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/.exec(dateText);
+  if (ddMmYyMatch) {
+    const day = Number(ddMmYyMatch[1]);
+    const month = Number(ddMmYyMatch[2]);
+    const yearText = ddMmYyMatch[3];
+    const year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      parsed.getUTCFullYear() === year &&
+      parsed.getUTCMonth() === month - 1 &&
+      parsed.getUTCDate() === day
+    ) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+    throw new Error("Invalid date");
+  }
   const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateText);
   if (isoMatch) {
     const [, year, month, day] = isoMatch;
@@ -110,7 +126,7 @@ export default function IndianCottonArrivalUploadModal({
       ["BARGAINNO must start with a two-digit prefix from 25 through 29 and be unique within this upload."],
       ["Leading zeroes before a valid 25-29 prefix are removed automatically (for example, 026GJ123456 becomes 26GJ123456)."],
       ["Existing BARGAINNO records will be replaced by the uploaded row."],
-      ["Enter Arrival date in YYYY-MM-DD format."],
+      ["Enter Arrival date in dd-mm-yy format (example: 26-12-26)."],
       ["Enter numeric fields as numbers and leave empty values blank."],
     ]);
     const workbook = XLSX.utils.book_new();

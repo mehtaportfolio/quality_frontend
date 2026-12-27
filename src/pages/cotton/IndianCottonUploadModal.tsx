@@ -95,9 +95,10 @@ const HVI_COLUMNS = [
   "Rd",
   "B",
   "CG",
+  "Testing Date",
 ] as const;
 
-const TRASH_MOISTURE_COLUMNS = ["Probe Moisture", "MC", "TRASH%"] as const;
+const TRASH_MOISTURE_COLUMNS = ["Probe Moisture", "MC", "TRASH%", "Testing Date"] as const;
 const AFIS_COLUMNS = [
   "NEP CNT/G",
   "NEP(UM)",
@@ -111,6 +112,7 @@ const AFIS_COLUMNS = [
   "IFC%",
   "MAT RATIO",
   "Afis Testing   Date",
+  "Testing Date",
 ] as const;
 
 const TEMPLATE_OPTIONS = [
@@ -125,6 +127,11 @@ const isBlank = (value: unknown) =>
   value === null || value === undefined || (typeof value === "string" && value.trim() === "");
 
 type UploadMessage = { text: string; type: "success" | "error" | "info" };
+interface UploadOutcome {
+  duplicateBargains: string[];
+  retestedBargains: string[];
+  ignoredRetestValues: Array<{ bargainNo: string; columns: string[] }>;
+}
 
 function formatDate(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
@@ -140,6 +147,22 @@ function formatDate(value: unknown): string | null {
   }
 
   const dateText = String(value).trim();
+  const ddMmYyMatch = /^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/.exec(dateText);
+  if (ddMmYyMatch) {
+    const day = Number(ddMmYyMatch[1]);
+    const month = Number(ddMmYyMatch[2]);
+    const yearText = ddMmYyMatch[3];
+    const year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      parsed.getUTCFullYear() === year &&
+      parsed.getUTCMonth() === month - 1 &&
+      parsed.getUTCDate() === day
+    ) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+    throw new Error("Invalid date");
+  }
   const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateText);
   if (isoMatch) {
     const [, year, month, day] = isoMatch;
@@ -230,6 +253,7 @@ export default function IndianCottonUploadModal({
   const [isDownloading, setIsDownloading] = useState(false);
   const [showTemplateOptions, setShowTemplateOptions] = useState(false);
   const [message, setMessage] = useState<UploadMessage | null>(null);
+  const [uploadOutcome, setUploadOutcome] = useState<UploadOutcome | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const downloadTemplate = async (option: typeof TEMPLATE_OPTIONS[number]) => {
@@ -238,8 +262,10 @@ export default function IndianCottonUploadModal({
 
     try {
       const includeAllColumns = option.key === "all";
+      const query = new URLSearchParams({ includeTestingDate: "true" });
+      if (includeAllColumns) query.set("includeAllColumns", "true");
       const response = await fetch(
-        `${API_BASE_URL}/api/indian-cotton-results/parameters${includeAllColumns ? "?includeAllColumns=true" : ""}`,
+        `${API_BASE_URL}/api/indian-cotton-results/parameters?${query.toString()}`,
       );
       const result = await response.json();
       if (!response.ok || !result.success) {
@@ -279,7 +305,7 @@ export default function IndianCottonUploadModal({
             ? "Populated values on existing bargains will not be overwritten."
             : "Existing populated result values will not be overwritten during upload.",
         ],
-        ["Enter dates in YYYY-MM-DD format and numeric fields as numbers."],
+        ["Enter Arrival and Testing dates in dd-mm-yy format (example: 26-12-26). Numeric fields must be numbers."],
       ]);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, includeAllColumns ? "All Data" : "Results");
@@ -303,6 +329,7 @@ export default function IndianCottonUploadModal({
     if (!file) return;
 
     setIsUploading(true);
+    setUploadOutcome(null);
     setMessage({ text: "Processing file...", type: "info" });
 
     try {
@@ -365,12 +392,17 @@ export default function IndianCottonUploadModal({
         throw new Error(result.error || "Failed to upload Indian cotton data.");
       }
 
+      setUploadOutcome({
+        duplicateBargains: result.duplicateBargains ?? [],
+        retestedBargains: result.retestedBargains ?? [],
+        ignoredRetestValues: result.ignoredRetestValues ?? [],
+      });
       setMessage({
         text: isFullResultsTemplate
-          ? `Successfully uploaded ${result.inserted} rows.`
+          ? `Upload complete: ${result.inserted} new, ${result.updated} updated, ${result.retested ?? 0} saved as retests, and ${result.duplicateBargains?.length ?? 0} existing-result bargains skipped.`
           : isAllDataTemplate
-            ? `Added ${result.inserted} new bargains and updated ${result.updated} existing bargains. ${result.unchanged} bargains had no new blank values to update.`
-            : `Updated ${result.updated} bargains. ${result.unchanged} bargains had no new blank values to update.`,
+            ? `Added ${result.inserted} new bargains, updated ${result.updated} existing bargains, saved ${result.retested ?? 0} retests, and skipped ${result.duplicateBargains?.length ?? 0} bargains with existing results.`
+            : `Updated ${result.updated} bargains, saved ${result.retested ?? 0} retests, and skipped ${result.duplicateBargains?.length ?? 0} bargains with existing results. ${result.unchanged} bargains had no new blank values to update.`,
         type: "success",
       });
       onUploadSuccess();
@@ -422,6 +454,38 @@ export default function IndianCottonUploadModal({
               }`}
             >
               {message.text}
+            </div>
+          )}
+          {uploadOutcome && (
+            <div className="space-y-3 text-sm">
+              {uploadOutcome.duplicateBargains.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                  <h3 className="font-bold">
+                    Bargains skipped because results are already available ({uploadOutcome.duplicateBargains.length})
+                  </h3>
+                  <ul className="mt-1 max-h-32 list-inside list-disc overflow-y-auto">
+                    {uploadOutcome.duplicateBargains.map((bargainNo, index) => (
+                      <li key={`${bargainNo}-${index}`}>{bargainNo}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {uploadOutcome.retestedBargains.length > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
+                  <h3 className="font-bold">Retest results saved ({uploadOutcome.retestedBargains.length})</h3>
+                  <p className="mt-1">{uploadOutcome.retestedBargains.join(", ")}</p>
+                </div>
+              )}
+              {uploadOutcome.ignoredRetestValues.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                  <h3 className="font-bold">These retest fields are not in the retest table and were not saved</h3>
+                  <ul className="mt-1 max-h-32 list-inside list-disc overflow-y-auto">
+                    {uploadOutcome.ignoredRetestValues.map(({ bargainNo, columns }, index) => (
+                      <li key={`${bargainNo}-${index}`}>{bargainNo}: {columns.join(", ")}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 

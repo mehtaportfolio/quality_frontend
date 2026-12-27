@@ -5,9 +5,11 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { useRolePermissions, type Role } from "../../hooks/useRolePermissions";
 import { API_BASE_URL } from "../../config";
+import { calculateHviGradeDistribution } from "../../utils/hviGradeDistribution";
 
 /* ====== CONFIG ====== */
 const excludedCols = ["LEAF", "CG", "AREA", "COUNT", "MAT", "SCI", "CSP"];
+const COTTON_DISTRIBUTION_PARAMETER_HEADERS = ["MIC", "LEN", "UNIF", "STR", "RD", "+B", "SFI", "ELG", "TRASH"] as const;
 /* ==================== */
 
 interface SectionData {
@@ -21,6 +23,20 @@ interface CottonCriterion {
   operator: string;
   criteria_value: number;
   percent_value: number | null;
+}
+
+interface CottonGrade {
+  id: string;
+  parameter: string | null;
+  grade: string | null;
+  limit: string | null;
+}
+
+function sortCottonGrades(grades: CottonGrade[]): CottonGrade[] {
+  return [...grades].sort((left, right) =>
+    (left.parameter || "").localeCompare(right.parameter || "", undefined, { numeric: true, sensitivity: "base" }) ||
+    (left.grade || "").localeCompare(right.grade || "", undefined, { numeric: true, sensitivity: "base" })
+  );
 }
 
 interface CottonDistributionProps {
@@ -37,48 +53,87 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   const [rows, setRows] = useState<any[][]>([]);
   const [header, setHeader] = useState<string[]>([]);
   const [uniqueLots, setUniqueLots] = useState<string[]>([]);
-  const [uniqueSuppliers, setUniqueSuppliers] = useState<string[]>([]);
+  const [uniqueInvoices, setUniqueInvoices] = useState<string[]>([]);
   const [selectedLots, setSelectedLots] = useState<Set<string>>(new Set());
-  const [selectedSuppliers, setSelectedSuppliers] = useState<Set<string>>(new Set());
+  const [selectedInvoices, setSelectedInvoices] = useState<Set<string>>(new Set());
   const [pdfHeader, setPdfHeader] = useState("Bale Summary Report");
   const [pdfRemarks, setPdfRemarks] = useState("");
   const [showPdfModal, setShowPdfModal] = useState(false);
-  const [activeView, setActiveView] = useState<"distribution" | "averages">("distribution");
+  const [activeView, setActiveView] = useState<"distribution" | "averages" | "hvi-grade-distribution">("distribution");
   const [criteria, setCriteria] = useState<CottonCriterion[]>([]);
   const [criteriaDraft, setCriteriaDraft] = useState<CottonCriterion[]>([]);
   const [criteriaLoaded, setCriteriaLoaded] = useState(false);
   const [criteriaError, setCriteriaError] = useState("");
   const [isEditingCriteria, setIsEditingCriteria] = useState(false);
   const [isSavingCriteria, setIsSavingCriteria] = useState(false);
+  const [isUpdatingAverageResults, setIsUpdatingAverageResults] = useState(false);
+  const [averageResultsUpdateMessage, setAverageResultsUpdateMessage] = useState("");
+  const [averageResultsUpdateError, setAverageResultsUpdateError] = useState("");
+  const [showGradeLimitModal, setShowGradeLimitModal] = useState(false);
+  const [gradeRows, setGradeRows] = useState<CottonGrade[]>([]);
+  const [gradeLoading, setGradeLoading] = useState(false);
+  const [gradeError, setGradeError] = useState("");
+  const [selectedGradeParameter, setSelectedGradeParameter] = useState("");
+  const [gradeSaveError, setGradeSaveError] = useState("");
+  const [gradeMessage, setGradeMessage] = useState("");
+  const [isSavingGrade, setIsSavingGrade] = useState(false);
+  const [gradeForm, setGradeForm] = useState({ parameter: "", grade: "", limit: "" });
+  const [editingGradeId, setEditingGradeId] = useState<string | null>(null);
+  const [editingGradeForm, setEditingGradeForm] = useState({ parameter: "", grade: "", limit: "" });
+  const [isUpdatingGrade, setIsUpdatingGrade] = useState(false);
+  const [gradeUpdateError, setGradeUpdateError] = useState("");
+  const [gradeUpdateMessage, setGradeUpdateMessage] = useState("");
+  const [deletingGradeId, setDeletingGradeId] = useState<string | null>(null);
+  const [gradeDeleteError, setGradeDeleteError] = useState("");
+  const [gradeDeleteMessage, setGradeDeleteMessage] = useState("");
+  const [hviGradeRules, setHviGradeRules] = useState<CottonGrade[]>([]);
+  const [isLoadingHviGradeRules, setIsLoadingHviGradeRules] = useState(false);
+  const [hviGradeRulesError, setHviGradeRulesError] = useState("");
+  const [isSavingHviDistribution, setIsSavingHviDistribution] = useState(false);
+  const [hviDistributionSaveError, setHviDistributionSaveError] = useState("");
+  const [hviDistributionSaveMessage, setHviDistributionSaveMessage] = useState("");
   
   const [sectionBlocks, setSectionBlocks] = useState<Record<string, any[][]>>({});
   const [sectionOrder, setSectionOrder] = useState<string[]>([]);
   const [selectedSections, setSelectedSections] = useState<Set<string>>(new Set());
   const [showSectionDropdown, setShowSectionDropdown] = useState(false);
   const [showLotDropdown, setShowLotDropdown] = useState(false);
-  const [showSupDropdown, setShowSupDropdown] = useState(false);
+  const [showInvoiceDropdown, setShowInvoiceDropdown] = useState(false);
+
+  const gradeParameters = [...new Set(
+    gradeRows.map((row) => row.parameter?.trim()).filter((parameter): parameter is string => Boolean(parameter))
+  )].sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" }));
+  const filteredGradeRows = selectedGradeParameter
+    ? gradeRows.filter((row) => row.parameter === selectedGradeParameter)
+    : gradeRows;
 
   const availableLots = useMemo(() => {
-    const supplierLots = new Set(
+    const invoiceLots = new Set(
       rows
-        .filter((row) => selectedSuppliers.has(String(row[0] ?? "").trim()))
+        .filter((row) => selectedInvoices.has(String(row[0] ?? "").trim()))
         .map((row) => String(row[1] ?? "").trim())
         .filter(Boolean)
     );
-    return uniqueLots.filter((lot) => supplierLots.has(lot));
-  }, [rows, selectedSuppliers, uniqueLots]);
+    return uniqueLots.filter((lot) => invoiceLots.has(lot));
+  }, [rows, selectedInvoices, uniqueLots]);
 
   const resetState = () => {
     setRows([]);
     setHeader([]);
     setUniqueLots([]);
-    setUniqueSuppliers([]);
+    setUniqueInvoices([]);
     setSelectedLots(new Set());
-    setSelectedSuppliers(new Set());
+    setSelectedInvoices(new Set());
     setActiveView("distribution");
     setSectionBlocks({});
     setSectionOrder([]);
     setSelectedSections(new Set());
+    setAverageResultsUpdateMessage("");
+    setAverageResultsUpdateError("");
+    setHviGradeRules([]);
+    setHviGradeRulesError("");
+    setHviDistributionSaveError("");
+    setHviDistributionSaveMessage("");
   };
 
   const roundTo = (num: number, decimals: number) => {
@@ -131,7 +186,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
   const averageResults = useMemo(() => {
     const filtered = rows.filter((row) =>
       selectedLots.has(String(row[1]).trim()) &&
-      selectedSuppliers.has(String(row[0]).trim())
+      selectedInvoices.has(String(row[0]).trim())
     );
     const parameterColumns = header
       .map((name, index) => ({ name: String(name).trim(), index }))
@@ -191,7 +246,115 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
       totalBales: filtered.length,
       overallBelowMicThresholdBales,
     };
-  }, [header, rows, selectedLots, selectedSuppliers]);
+  }, [header, rows, selectedLots, selectedInvoices]);
+
+  const hviGradeDistribution = useMemo(
+    () => calculateHviGradeDistribution(header, rows, hviGradeRules, selectedInvoices),
+    [header, rows, hviGradeRules, selectedInvoices]
+  );
+
+  const updateAverageResults = async () => {
+    if (averageResults.lots.length === 0) return;
+
+    setIsUpdatingAverageResults(true);
+    setAverageResultsUpdateMessage("");
+    setAverageResultsUpdateError("");
+    try {
+      const normalizeHeader = (name: string) =>
+        name.trim().toUpperCase().replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
+      const findParameterIndex = (aliases: string[]) => averageResults.parameterColumns.findIndex(
+        ({ name }) => aliases.includes(normalizeHeader(name))
+      );
+      const parameterIndexes = {
+        mic: findParameterIndex(["MIC", "MICRON"]),
+        len: findParameterIndex(["LEN", "LENGTH"]),
+        ui: findParameterIndex(["UI", "UNIF"]),
+        str: findParameterIndex(["STR", "STRENGTH"]),
+        rd: findParameterIndex(["RD"]),
+        plusB: findParameterIndex(["+B", "PLUS B"]),
+        sfi: findParameterIndex(["SFI"]),
+        elong: findParameterIndex(["ELG", "ELONG", "ELONGATION"]),
+        trash: findParameterIndex(["TRASH", "TRASH%"]),
+      };
+      const getAverage = (averages: Array<number | null>, index: number) =>
+        index < 0 ? null : averages[index] ?? null;
+      const getStatistic = (
+        statistics: Array<{ max: number | null; min: number | null; cv: number | null }>,
+        index: number,
+        kind: "max" | "min" | "cv"
+      ) => index < 0 ? null : statistics[index]?.[kind] ?? null;
+      const invoiceColumnIndex = header.findIndex((name) =>
+        ["INVOICE NO", "INVOICE NUMBER", "INVOICE"].includes(normalizeHeader(name))
+      );
+      const results = averageResults.lots.map((lotResult) => {
+        const invoiceNumbers = invoiceColumnIndex < 0
+          ? []
+          : [...new Set(rows
+            .filter((row) =>
+              String(row[1] ?? "").trim() === lotResult.lot &&
+              selectedInvoices.has(String(row[0] ?? "").trim())
+            )
+            .map((row) => String(row[invoiceColumnIndex] ?? "").trim())
+            .filter(Boolean))];
+
+        return {
+          lot_no: lotResult.lot,
+          "no of bales": lotResult.totalBales,
+          "fine_mic_below_3.8": lotResult.belowMicThresholdBales,
+          avg_mic: getAverage(lotResult.averages, parameterIndexes.mic),
+          max_mic: getStatistic(lotResult.statistics, parameterIndexes.mic, "max"),
+          min_mic: getStatistic(lotResult.statistics, parameterIndexes.mic, "min"),
+          mic_cv: getStatistic(lotResult.statistics, parameterIndexes.mic, "cv"),
+          len: getAverage(lotResult.averages, parameterIndexes.len),
+          ui: getAverage(lotResult.averages, parameterIndexes.ui),
+          str: getAverage(lotResult.averages, parameterIndexes.str),
+          rd: getAverage(lotResult.averages, parameterIndexes.rd),
+          "avg plus_b": getAverage(lotResult.averages, parameterIndexes.plusB),
+          max_b: getStatistic(lotResult.statistics, parameterIndexes.plusB, "max"),
+          min_b: getStatistic(lotResult.statistics, parameterIndexes.plusB, "min"),
+          plus_b_cv: getStatistic(lotResult.statistics, parameterIndexes.plusB, "cv"),
+          "invoice no": invoiceNumbers.length > 0 ? invoiceNumbers.join(", ") : null,
+          sfi: getAverage(lotResult.averages, parameterIndexes.sfi),
+          elong: getAverage(lotResult.averages, parameterIndexes.elong),
+          trash: getAverage(lotResult.averages, parameterIndexes.trash),
+        };
+      });
+      const response = await fetch(`${API_BASE_URL}/api/cotton/supplier-hvi-results`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ results }),
+      });
+      let result: {
+        success?: boolean;
+        updated?: number;
+        importedCottonUpdated?: number;
+        error?: string;
+      };
+      try {
+        result = await response.json() as {
+          success?: boolean;
+          updated?: number;
+          importedCottonUpdated?: number;
+          error?: string;
+        };
+      } catch {
+        throw new Error("The supplier HVI results API returned an invalid response.");
+      }
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to update supplier HVI results.");
+      }
+      setAverageResultsUpdateMessage(
+        `Updated ${result.updated ?? results.length} lot results and synchronized HVI data for ${result.importedCottonUpdated ?? 0} imported cotton records.`
+      );
+    } catch (error) {
+      console.error("Failed to update supplier HVI results:", error);
+      setAverageResultsUpdateError(
+        error instanceof Error ? error.message : "Failed to update supplier HVI results."
+      );
+    } finally {
+      setIsUpdatingAverageResults(false);
+    }
+  };
 
   const averageDisplayColumns = averageResults.parameterColumns.flatMap(({ name }, parameterIndex) => {
     const normalizedName = name.trim().toUpperCase();
@@ -279,16 +442,16 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     setRows(r);
 
     const lots = [...new Set(r.map((row) => String(row[1] || "").trim()).filter(Boolean))];
-    const suppliers = [...new Set(r.map((row) => String(row[0] || "").trim()).filter(Boolean))];
+    const invoices = [...new Set(r.map((row) => String(row[0] || "").trim()).filter(Boolean))];
 
     setUniqueLots(lots);
-    setUniqueSuppliers(suppliers);
+    setUniqueInvoices(invoices);
     setSelectedLots(new Set(lots));
-    setSelectedSuppliers(new Set(suppliers));
+    setSelectedInvoices(new Set(invoices));
   };
 
   const downloadTemplate = () => {
-    const headers = ["Supplier", "Lot No", "MIC", "LEN", "UNIF", "SFI", "STR", "ELG", "RD", "+B", "TRASH"];
+    const headers = ["Invoice No", "Lot No", ...COTTON_DISTRIBUTION_PARAMETER_HEADERS];
     const aoa = [headers];
     for (let i = 0; i < 5; i++) {
       aoa.push(new Array(headers.length).fill(""));
@@ -299,12 +462,216 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     XLSX.writeFile(wb, "Sample_Template.xlsx");
   };
 
+  const fetchCottonGrades = async () => {
+    const response = await fetch(`${API_BASE_URL}/api/cotton/grades`);
+    let result: { success?: boolean; data?: CottonGrade[]; error?: string };
+    try {
+      result = await response.json() as { success?: boolean; data?: CottonGrade[]; error?: string };
+    } catch {
+      throw new Error("The cotton grades API returned an invalid response.");
+    }
+    if (!response.ok || !result.success || !Array.isArray(result.data)) {
+      throw new Error(result.error || "Failed to load cotton grades.");
+    }
+    return sortCottonGrades(result.data);
+  };
+
+  const openGradeLimitModal = async () => {
+    setShowGradeLimitModal(true);
+    setSelectedGradeParameter("");
+    setGradeLoading(true);
+    setGradeError("");
+    setGradeSaveError("");
+    setGradeMessage("");
+    try {
+      const grades = await fetchCottonGrades();
+      setGradeRows(grades);
+      setHviGradeRules(grades);
+    } catch (error) {
+      console.error("Cotton grades fetch failed:", error);
+      setGradeError(error instanceof Error ? error.message : "Failed to load cotton grades.");
+    } finally {
+      setGradeLoading(false);
+    }
+  };
+
+  const openHviGradeDistribution = async () => {
+    setActiveView("hvi-grade-distribution");
+    setIsLoadingHviGradeRules(true);
+    setHviGradeRulesError("");
+    setHviDistributionSaveError("");
+    setHviDistributionSaveMessage("");
+    try {
+      setHviGradeRules(await fetchCottonGrades());
+    } catch (error) {
+      console.error("HVI grade distribution grade master fetch failed:", error);
+      setHviGradeRulesError(error instanceof Error ? error.message : "Failed to load HVI grade rules.");
+    } finally {
+      setIsLoadingHviGradeRules(false);
+    }
+  };
+
+  const updateHviGradeDistribution = async () => {
+    setIsSavingHviDistribution(true);
+    setHviDistributionSaveError("");
+    setHviDistributionSaveMessage("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/hvi-grade-distribution/replace`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rows: hviGradeDistribution.rows }),
+      });
+      let result: { success?: boolean; updated?: number; error?: string };
+      try {
+        result = await response.json() as { success?: boolean; updated?: number; error?: string };
+      } catch {
+        throw new Error("The HVI grade distribution API returned an invalid response.");
+      }
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to update the HVI grade distribution.");
+      }
+      const invoiceCount = new Set(hviGradeDistribution.rows.map((row) => row.invoice_no)).size;
+      setHviDistributionSaveMessage(
+        `Replaced ${result.updated ?? hviGradeDistribution.rows.length} grade groups across ${invoiceCount} invoice(s).`
+      );
+    } catch (error) {
+      console.error("HVI grade distribution update failed:", error);
+      setHviDistributionSaveError(
+        error instanceof Error ? error.message : "Failed to update the HVI grade distribution."
+      );
+    } finally {
+      setIsSavingHviDistribution(false);
+    }
+  };
+
+  const addCottonGrade = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSavingGrade(true);
+    setGradeSaveError("");
+    setGradeMessage("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/grades`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(gradeForm),
+      });
+      let result: { success?: boolean; data?: CottonGrade; error?: string };
+      try {
+        result = await response.json() as { success?: boolean; data?: CottonGrade; error?: string };
+      } catch {
+        throw new Error("The cotton grades API returned an invalid response.");
+      }
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(result.error || "Failed to add the cotton grade.");
+      }
+      const addedGrade = result.data;
+      setGradeRows((current) => sortCottonGrades([...current, addedGrade]));
+      setHviGradeRules((current) => sortCottonGrades([...current, addedGrade]));
+      setSelectedGradeParameter(addedGrade.parameter || "");
+      setGradeForm({ parameter: "", grade: "", limit: "" });
+      setGradeMessage("Grade added successfully.");
+    } catch (error) {
+      console.error("Cotton grade creation failed:", error);
+      setGradeSaveError(error instanceof Error ? error.message : "Failed to add the cotton grade.");
+    } finally {
+      setIsSavingGrade(false);
+    }
+  };
+
+  const startGradeEdit = (row: CottonGrade) => {
+    setEditingGradeId(row.id);
+    setEditingGradeForm({
+      parameter: row.parameter || "",
+      grade: row.grade || "",
+      limit: row.limit || "",
+    });
+    setGradeUpdateError("");
+    setGradeUpdateMessage("");
+  };
+
+  const saveGradeEdit = async (id: string) => {
+    setIsUpdatingGrade(true);
+    setGradeUpdateError("");
+    setGradeUpdateMessage("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/grades/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editingGradeForm),
+      });
+      let result: { success?: boolean; data?: CottonGrade; error?: string };
+      try {
+        result = await response.json() as { success?: boolean; data?: CottonGrade; error?: string };
+      } catch {
+        throw new Error("The cotton grades API returned an invalid response.");
+      }
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(result.error || "Failed to update the cotton grade.");
+      }
+      const updatedGrade = result.data;
+      setGradeRows((current) => sortCottonGrades(
+        current.map((row) => row.id === id ? updatedGrade : row)
+      ));
+      setHviGradeRules((current) => sortCottonGrades(
+        current.map((row) => row.id === id ? updatedGrade : row)
+      ));
+      setEditingGradeId(null);
+      setGradeUpdateMessage("Grade updated successfully.");
+    } catch (error) {
+      console.error("Cotton grade update failed:", error);
+      setGradeUpdateError(error instanceof Error ? error.message : "Failed to update the cotton grade.");
+    } finally {
+      setIsUpdatingGrade(false);
+    }
+  };
+
+  const deleteCottonGrade = async (row: CottonGrade) => {
+    if (user.role !== "Admin" || !window.confirm(
+      `Delete grade ${row.grade || ""} for ${row.parameter || ""}?`
+    )) {
+      return;
+    }
+
+    setDeletingGradeId(row.id);
+    setGradeDeleteError("");
+    setGradeDeleteMessage("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/cotton/grades/${encodeURIComponent(row.id)}`, {
+        method: "DELETE",
+      });
+      let result: { success?: boolean; error?: string };
+      try {
+        result = await response.json() as { success?: boolean; error?: string };
+      } catch {
+        throw new Error("The cotton grades API returned an invalid response.");
+      }
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to delete the cotton grade.");
+      }
+
+      setGradeRows((current) => current.filter((grade) => grade.id !== row.id));
+      setHviGradeRules((current) => current.filter((grade) => grade.id !== row.id));
+      if (
+        selectedGradeParameter === row.parameter &&
+        gradeRows.filter((grade) => grade.id !== row.id && grade.parameter === row.parameter).length === 0
+      ) {
+        setSelectedGradeParameter("");
+      }
+      setGradeDeleteMessage("Grade deleted successfully.");
+    } catch (error) {
+      console.error("Cotton grade deletion failed:", error);
+      setGradeDeleteError(error instanceof Error ? error.message : "Failed to delete the cotton grade.");
+    } finally {
+      setDeletingGradeId(null);
+    }
+  };
+
   const recomputeSections = () => {
     if (rows.length === 0) return;
 
     const filtered = rows.filter((r) =>
       selectedLots.has(String(r[1]).trim()) &&
-      selectedSuppliers.has(String(r[0]).trim())
+      selectedInvoices.has(String(r[0]).trim())
     );
     const totalBales = filtered.length;
 
@@ -469,7 +836,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
 
   useEffect(() => {
     recomputeSections();
-  }, [rows, selectedLots, selectedSuppliers, criteria]);
+  }, [rows, selectedLots, selectedInvoices, criteria]);
 
   const applyCriteria = async () => {
     if (criteriaDraft.some((criterion) => !Number.isFinite(criterion.criteria_value))) {
@@ -811,7 +1178,7 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     if (columnIndex === -1) return [];
     const countByValue = new Map<number, number>();
     rows.forEach((row) => {
-      if (!selectedLots.has(String(row[1]).trim()) || !selectedSuppliers.has(String(row[0]).trim())) return;
+      if (!selectedLots.has(String(row[1]).trim()) || !selectedInvoices.has(String(row[0]).trim())) return;
       const rawValue = cleanNumericValue(row[columnIndex]);
       if (rawValue === null) return;
       const value = roundTo(rawValue, 2);
@@ -878,26 +1245,36 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 bg-red-50 p-4 rounded-lg">
-        {permissions.canUpload && (
-          <>
-            <input
-              type="file"
-              id="fileInput"
-              accept=".xlsx,.xls,.xlsm"
-              onChange={handleFile}
-              className="text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-red-600 file:text-white hover:file:bg-red-700"
-            />
-            <button
-              onClick={downloadTemplate}
-              className="px-4 py-2 bg-green-600 text-white text-sm font-bold rounded hover:bg-green-700 transition"
-            >
-              ⬇ Download Sample Template
-            </button>
-          </>
-        )}
+      <div className="space-y-4 rounded-lg bg-red-50 p-4">
+        <div className="flex flex-wrap items-center gap-4">
+          {permissions.canUpload && (
+            <>
+              <input
+                type="file"
+                id="fileInput"
+                accept=".xlsx,.xls,.xlsm"
+                onChange={handleFile}
+                className="text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-red-600 file:text-white hover:file:bg-red-700"
+              />
+              <button
+                onClick={downloadTemplate}
+                className="px-4 py-2 bg-green-600 text-white text-sm font-bold rounded hover:bg-green-700 transition"
+              >
+                ⬇ Download Sample Template
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => void openGradeLimitModal()}
+            aria-haspopup="dialog"
+            className="ml-auto shrink-0 rounded bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700"
+          >
+            Grade Limit
+          </button>
+        </div>
         {rows.length > 0 && (
-          <>
+          <div className="flex flex-wrap items-center gap-4">
             {permissions.canUpload && (
               <button
                 onClick={() => {
@@ -912,25 +1289,29 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
             <button
               onClick={() => {
                 setSelectedLots(new Set(uniqueLots));
-                setSelectedSuppliers(new Set(uniqueSuppliers));
+                setSelectedInvoices(new Set(uniqueInvoices));
               }}
               className="px-4 py-2 bg-blue-500 text-white text-sm font-bold rounded hover:bg-blue-600 transition"
             >
               Reset Filters
             </button>
-            <button
-              onClick={downloadExcel}
-              className="px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded hover:bg-indigo-700 transition"
-            >
-              Download Excel
-            </button>
-            <button
-              onClick={() => setShowPdfModal(true)}
-              className="px-4 py-2 bg-red-600 text-white text-sm font-bold rounded hover:bg-red-700 transition"
-            >
-              Download PDF
-            </button>
-          </>
+            {activeView !== "hvi-grade-distribution" && (
+              <>
+                <button
+                  onClick={downloadExcel}
+                  className="px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded hover:bg-indigo-700 transition"
+                >
+                  Download Excel
+                </button>
+                <button
+                  onClick={() => setShowPdfModal(true)}
+                  className="px-4 py-2 bg-red-600 text-white text-sm font-bold rounded hover:bg-red-700 transition"
+                >
+                  Download PDF
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
 
@@ -989,6 +1370,253 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
         </div>
       )}
 
+      {showGradeLimitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cotton-grade-limit-title"
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg bg-white shadow-xl"
+          >
+            <div className="flex items-center justify-between bg-red-700 px-6 py-4">
+              <h2 id="cotton-grade-limit-title" className="text-lg font-bold text-white">Grade Limits</h2>
+              <button
+                type="button"
+                aria-label="Close grade limits"
+                onClick={() => setShowGradeLimitModal(false)}
+                className="text-xl text-white hover:text-red-100"
+              >
+                ×
+              </button>
+            </div>
+            <div className="space-y-5 p-6">
+              {permissions.canAdd && (
+                <form onSubmit={(event) => void addCottonGrade(event)} className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                  <h3 className="font-semibold text-gray-800">Add New Grade</h3>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="space-y-1 text-sm font-medium text-gray-700">
+                      <span>Parameter</span>
+                      <select
+                        required
+                        value={gradeForm.parameter}
+                        onChange={(event) => setGradeForm((current) => ({ ...current, parameter: event.target.value }))}
+                        className="w-full rounded border border-gray-300 bg-white px-3 py-2"
+                      >
+                        <option value="">Select parameter</option>
+                        {COTTON_DISTRIBUTION_PARAMETER_HEADERS.map((parameter) => (
+                          <option key={parameter} value={parameter}>{parameter}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-sm font-medium text-gray-700">
+                      <span>Grade</span>
+                      <input
+                        type="text"
+                        required
+                        value={gradeForm.grade}
+                        onChange={(event) => setGradeForm((current) => ({ ...current, grade: event.target.value }))}
+                        className="w-full rounded border border-gray-300 bg-white px-3 py-2"
+                      />
+                    </label>
+                    <label className="space-y-1 text-sm font-medium text-gray-700">
+                      <span>Limit</span>
+                      <input
+                        type="text"
+                        required
+                        value={gradeForm.limit}
+                        onChange={(event) => setGradeForm((current) => ({ ...current, limit: event.target.value }))}
+                        className="w-full rounded border border-gray-300 bg-white px-3 py-2"
+                      />
+                    </label>
+                  </div>
+                  {gradeSaveError && <p role="alert" className="text-sm text-red-700">{gradeSaveError}</p>}
+                  {gradeMessage && <p role="status" className="text-sm text-green-700">{gradeMessage}</p>}
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={isSavingGrade}
+                      className="rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSavingGrade ? "Adding..." : "Add Grade"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {gradeError && <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{gradeError}</p>}
+              {gradeUpdateError && <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{gradeUpdateError}</p>}
+              {gradeUpdateMessage && <p role="status" className="rounded bg-green-50 p-3 text-sm text-green-700">{gradeUpdateMessage}</p>}
+              {gradeDeleteError && <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{gradeDeleteError}</p>}
+              {gradeDeleteMessage && <p role="status" className="rounded bg-green-50 p-3 text-sm text-green-700">{gradeDeleteMessage}</p>}
+              <div className="flex justify-end">
+                <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+                  <span>Filter by Parameter</span>
+                  <select
+                    aria-label="Filter grades by parameter"
+                    value={selectedGradeParameter}
+                    onChange={(event) => setSelectedGradeParameter(event.target.value)}
+                    className="rounded border border-gray-300 bg-white px-3 py-2"
+                  >
+                    <option value="">All Parameters</option>
+                    {gradeParameters.map((parameter) => (
+                      <option key={parameter} value={parameter}>{parameter}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
+                  <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+                    <tr>
+                      {[
+                        "Parameter",
+                        "Grade",
+                        "Limit",
+                        ...(user.role === "Admin" ? ["Actions"] : []),
+                      ].map((column) => (
+                        <th key={column} className="whitespace-nowrap px-4 py-3 font-semibold">{column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {gradeLoading ? (
+                      <tr><td colSpan={user.role === "Admin" ? 4 : 3} className="px-4 py-6 text-center text-gray-500">Loading grades...</td></tr>
+                    ) : gradeError ? (
+                      <tr><td colSpan={user.role === "Admin" ? 4 : 3} className="px-4 py-6 text-center text-gray-500">Grades could not be loaded.</td></tr>
+                    ) : filteredGradeRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={user.role === "Admin" ? 4 : 3} className="px-4 py-6 text-center text-gray-500">
+                          {selectedGradeParameter ? "No grades found for this parameter." : "No grades have been added."}
+                        </td>
+                      </tr>
+                    ) : filteredGradeRows.map((row) => {
+                      const isEditing = editingGradeId === row.id;
+                      return (
+                        <tr key={row.id} className="text-gray-700">
+                          <td className="px-4 py-3">
+                            {isEditing ? (
+                              <select
+                                required
+                                aria-label="Parameter"
+                                value={editingGradeForm.parameter}
+                                onChange={(event) => setEditingGradeForm((current) => ({ ...current, parameter: event.target.value }))}
+                                className="w-full rounded border border-gray-300 bg-white px-2 py-1.5"
+                              >
+                                <option value="">Select parameter</option>
+                                {COTTON_DISTRIBUTION_PARAMETER_HEADERS.map((parameter) => (
+                                  <option key={parameter} value={parameter}>{parameter}</option>
+                                ))}
+                              </select>
+                            ) : row.parameter || "—"}
+                          </td>
+                          <td className="px-4 py-3">
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                required
+                                aria-label="Grade"
+                                value={editingGradeForm.grade}
+                                onChange={(event) => setEditingGradeForm((current) => ({ ...current, grade: event.target.value }))}
+                                className="w-full rounded border border-gray-300 px-2 py-1.5"
+                              />
+                            ) : row.grade || "—"}
+                          </td>
+                          <td className="px-4 py-3">
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                required
+                                aria-label="Limit"
+                                value={editingGradeForm.limit}
+                                onChange={(event) => setEditingGradeForm((current) => ({ ...current, limit: event.target.value }))}
+                                className="w-full rounded border border-gray-300 px-2 py-1.5"
+                              />
+                            ) : row.limit || "—"}
+                          </td>
+                          {user.role === "Admin" && (
+                            <td className="whitespace-nowrap px-4 py-3">
+                              {isEditing ? (
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => void saveGradeEdit(row.id)}
+                                    disabled={isUpdatingGrade}
+                                    className="font-medium text-green-700 hover:text-green-900 disabled:opacity-50"
+                                  >
+                                    {isUpdatingGrade ? "Saving..." : "Save"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingGradeId(null)}
+                                    disabled={isUpdatingGrade}
+                                    className="font-medium text-gray-600 hover:text-gray-800 disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    aria-label={`Edit grade ${row.grade || ""} for ${row.parameter || ""}`}
+                                    title="Edit grade limit"
+                                    onClick={() => startGradeEdit(row)}
+                                    disabled={editingGradeId !== null || deletingGradeId !== null}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    <svg
+                                      aria-hidden="true"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="h-4 w-4"
+                                    >
+                                      <path d="M12 20h9" />
+                                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete grade ${row.grade || ""} for ${row.parameter || ""}`}
+                                    title="Delete grade limit"
+                                    onClick={() => void deleteCottonGrade(row)}
+                                    disabled={editingGradeId !== null || deletingGradeId !== null}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    <svg
+                                      aria-hidden="true"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="h-4 w-4"
+                                    >
+                                      <path d="M3 6h18" />
+                                      <path d="M8 6V4h8v2" />
+                                      <path d="m19 6-1 14H6L5 6" />
+                                      <path d="M10 11v5M14 11v5" />
+                                    </svg>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <div className="inline-flex overflow-hidden rounded border border-gray-300" role="group" aria-label="Cotton results view">
           <button
@@ -1007,12 +1635,22 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
           >
             Average Results
           </button>
+          <button
+            type="button"
+            onClick={() => void openHviGradeDistribution()}
+            disabled={isLoadingHviGradeRules}
+            aria-pressed={activeView === "hvi-grade-distribution"}
+            className={`border-l border-gray-300 px-4 py-2 text-sm font-semibold transition ${activeView === "hvi-grade-distribution" ? "bg-red-700 text-white" : "bg-white text-gray-700 hover:bg-gray-50"} disabled:cursor-wait disabled:opacity-60`}
+          >
+            {isLoadingHviGradeRules ? "Loading HVI Grades..." : "HVI Grade Distribution"}
+          </button>
         </div>
       )}
 
       {rows.length > 0 && (
         <div className="flex flex-wrap gap-4 items-start">
           {/* Lots Dropdown */}
+          {activeView !== "hvi-grade-distribution" && (
           <div className="relative">
             <button
               onClick={() => setShowLotDropdown(!showLotDropdown)}
@@ -1051,38 +1689,50 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
               </div>
             )}
           </div>
+          )}
 
-          {/* Suppliers Dropdown */}
+          {/* Invoice Number Dropdown */}
           <div className="relative">
             <button
-              onClick={() => setShowSupDropdown(!showSupDropdown)}
+              onClick={() => setShowInvoiceDropdown(!showInvoiceDropdown)}
               className="px-4 py-2 bg-white border border-gray-300 rounded shadow-sm text-sm font-medium hover:bg-gray-50 flex items-center gap-2"
             >
-              Select Suppliers ({selectedSuppliers.size}) <span className="text-[10px]">▼</span>
+              Select Invoice Nos ({selectedInvoices.size}) <span className="text-[10px]">▼</span>
             </button>
-            {showSupDropdown && (
+            {showInvoiceDropdown && (
               <div className="absolute z-20 mt-1 w-56 bg-white border border-gray-200 rounded shadow-xl max-h-64 overflow-y-auto p-2">
                 <label className="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 rounded cursor-pointer font-bold">
                   <input
                     type="checkbox"
-                    checked={selectedSuppliers.size === uniqueSuppliers.length}
-                    onChange={() => toggleAll(uniqueSuppliers, selectedSuppliers, setSelectedSuppliers)}
+                    checked={selectedInvoices.size === uniqueInvoices.length}
+                    onChange={() => toggleAll(uniqueInvoices, selectedInvoices, setSelectedInvoices)}
                   />
                   All
                 </label>
-                {uniqueSuppliers.map((sup) => (
-                  <label key={sup} className="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 rounded cursor-pointer text-sm">
+                {uniqueInvoices.map((invoice) => (
+                  <label key={invoice} className="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 rounded cursor-pointer text-sm">
                     <input
                       type="checkbox"
-                      checked={selectedSuppliers.has(sup)}
-                      onChange={() => toggleSelection(selectedSuppliers, sup, setSelectedSuppliers)}
+                      checked={selectedInvoices.has(invoice)}
+                      onChange={() => toggleSelection(selectedInvoices, invoice, setSelectedInvoices)}
                     />
-                    {sup}
+                    {invoice}
                   </label>
                 ))}
               </div>
             )}
           </div>
+
+          {activeView === "averages" && permissions.canUpload && (
+            <button
+              type="button"
+              onClick={() => void updateAverageResults()}
+              disabled={isUpdatingAverageResults || averageResults.lots.length === 0}
+              className="rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isUpdatingAverageResults ? "Updating..." : "Update"}
+            </button>
+          )}
 
           {/* Sections Dropdown */}
           {activeView === "distribution" && <div className="relative">
@@ -1120,6 +1770,16 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
 
       {rows.length > 0 && activeView === "averages" && (
         <div className="space-y-6">
+          {averageResultsUpdateError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {averageResultsUpdateError}
+            </p>
+          )}
+          {averageResultsUpdateMessage && (
+            <p role="status" className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
+              {averageResultsUpdateMessage}
+            </p>
+          )}
           <div className="overflow-x-auto rounded border border-gray-200 bg-white shadow-sm">
             <table className="w-full border-collapse text-sm">
               <thead>
@@ -1222,6 +1882,129 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
             </div>
           )}
         </div>
+      )}
+
+      {rows.length > 0 && activeView === "hvi-grade-distribution" && (
+        <section className="space-y-4" aria-label="HVI Grade Distribution">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-gray-800">HVI Grade Distribution</h2>
+              <p className="text-sm text-gray-600">
+                Uses all uploaded lots for selected invoices. Grade ranges exclude the lower bound and include the upper bound.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void updateHviGradeDistribution()}
+              disabled={
+                !permissions.canUpload ||
+                isLoadingHviGradeRules ||
+                isSavingHviDistribution ||
+                Boolean(hviGradeRulesError) ||
+                Boolean(hviGradeDistribution.inputError) ||
+                hviGradeDistribution.rows.length === 0 ||
+                hviGradeDistribution.missingInvoiceBales > 0 ||
+                hviGradeDistribution.invalidGradeRules.length > 0 ||
+                hviGradeDistribution.ambiguousMicBales + hviGradeDistribution.ambiguousPlusBBales > 0
+              }
+              className="rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSavingHviDistribution ? "Updating..." : "Update"}
+            </button>
+          </div>
+
+          {hviGradeRulesError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {hviGradeRulesError}
+            </p>
+          )}
+          {hviDistributionSaveError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {hviDistributionSaveError}
+            </p>
+          )}
+          {hviDistributionSaveMessage && (
+            <p role="status" className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
+              {hviDistributionSaveMessage}
+            </p>
+          )}
+          {isLoadingHviGradeRules && (
+            <p role="status" className="text-sm text-gray-600">Loading MIC and +B grade limits...</p>
+          )}
+          {hviGradeDistribution.inputError && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {hviGradeDistribution.inputError}
+            </p>
+          )}
+          {hviGradeDistribution.missingInvoiceBales > 0 && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {hviGradeDistribution.missingInvoiceBales} bale row(s) have no Invoice No and cannot be saved. Correct the file and upload it again.
+            </p>
+          )}
+          {!isLoadingHviGradeRules && !hviGradeRulesError && hviGradeDistribution.invalidGradeRules.length > 0 && (
+            <div role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <p>Fix these MIC or +B grade limits before updating the distribution:</p>
+              <ul className="mt-1 list-inside list-disc">
+                {hviGradeDistribution.invalidGradeRules.map((rule) => <li key={rule}>{rule}</li>)}
+              </ul>
+            </div>
+          )}
+          {!isLoadingHviGradeRules &&
+            !hviGradeRulesError &&
+            hviGradeDistribution.ambiguousMicBales + hviGradeDistribution.ambiguousPlusBBales > 0 && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              Ambiguous ranges matched {hviGradeDistribution.ambiguousMicBales} MIC and {hviGradeDistribution.ambiguousPlusBBales} +B bale reading(s). Fix overlapping grade limits before updating.
+            </p>
+          )}
+          {!isLoadingHviGradeRules &&
+            !hviGradeRulesError &&
+            (hviGradeDistribution.missingGradeParameters.length > 0 ||
+              hviGradeDistribution.unclassifiedMicBales > 0 ||
+              hviGradeDistribution.unclassifiedPlusBBales > 0) && (
+            <p role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              Unclassified readings: {hviGradeDistribution.unclassifiedMicBales} MIC and {hviGradeDistribution.unclassifiedPlusBBales} +B.
+              {hviGradeDistribution.missingGradeParameters.length > 0 &&
+                ` No grade limits configured for ${hviGradeDistribution.missingGradeParameters.join(" and ")}.`}
+              {" "}They appear as UNCLASSIFIED in the distribution.
+            </p>
+          )}
+
+          <div className="overflow-x-auto rounded border border-gray-200 bg-white shadow-sm">
+            <table className="min-w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-gray-100 text-left text-gray-700">
+                  {["Invoice No", "MIC Grade", "+B Grade", "No. of Bales"].map((column) => (
+                    <th key={column} className="whitespace-nowrap border border-gray-300 px-3 py-2">{column}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingHviGradeRules ? (
+                  <tr><td colSpan={4} className="border border-gray-300 px-3 py-6 text-center text-gray-500">Preparing grade distribution...</td></tr>
+                ) : hviGradeDistribution.rows.length === 0 ? (
+                  <tr><td colSpan={4} className="border border-gray-300 px-3 py-6 text-center text-gray-500">No selected invoice rows to classify.</td></tr>
+                ) : (
+                  <>
+                    {hviGradeDistribution.rows.map((row) => (
+                      <tr key={`${row.invoice_no}-${row.mic_grade}-${row.plus_b_grade}`} className="hover:bg-gray-50">
+                        <td className="whitespace-nowrap border border-gray-300 px-3 py-2">{row.invoice_no}</td>
+                        <td className="border border-gray-300 px-3 py-2">{row.mic_grade}</td>
+                        <td className="border border-gray-300 px-3 py-2">{row.plus_b_grade}</td>
+                        <td className="border border-gray-300 px-3 py-2 text-right">{row.no_of_bales}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-gray-50 font-bold">
+                      <td colSpan={3} className="border border-gray-300 px-3 py-2 text-right">Total Bales</td>
+                      <td className="border border-gray-300 px-3 py-2 text-right">
+                        {hviGradeDistribution.rows.reduce((total, row) => total + row.no_of_bales, 0)}
+                      </td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {rows.length > 0 && activeView === "distribution" && <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">

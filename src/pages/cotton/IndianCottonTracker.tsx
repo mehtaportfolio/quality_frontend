@@ -48,6 +48,12 @@ const TEST_GROUP_SUMMARY_ROWS: Array<{
 const formatTrackerValue = (lots: number, bales: number) =>
   `${lots.toLocaleString()} / ${bales.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
+const getOverallTrackerValue = (values: Record<string, TrackerCell>) =>
+  formatTrackerValue(
+    Object.values(values).reduce((total, value) => total + value.totalLots, 0),
+    Object.values(values).reduce((total, value) => total + value.totalBales, 0),
+  );
+
 export default function IndianCottonTracker({ onBack }: { onBack: () => void }) {
   const [categories, setCategories] = useState<TrackerCategory[]>([]);
   const [rows, setRows] = useState<TrackerRow[]>([]);
@@ -85,9 +91,10 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
   }, [loadTracker]);
 
   const getExportRows = () => [
-    ["Arrival Period", ...categories.map((category) => category.label)],
+    ["Arrival Period", "Overall", ...categories.map((category) => category.label)],
     ...rows.map((row) => [
       row.period,
+      getOverallTrackerValue(row.values),
       ...categories.map((category) => formatTrackerValue(
         row.values[category.key]?.totalLots ?? 0,
         row.values[category.key]?.totalBales ?? 0,
@@ -95,6 +102,7 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
     ]),
     [
       "Overall",
+      getOverallTrackerValue(overall),
       ...categories.map((category) => formatTrackerValue(
         overall[category.key]?.totalLots ?? 0,
         overall[category.key]?.totalBales ?? 0,
@@ -102,6 +110,10 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
     ],
     ...TEST_GROUP_SUMMARY_ROWS.map((summaryRow) => [
       summaryRow.label,
+      formatTrackerValue(
+        Object.values(overall).reduce((total, value) => total + value[summaryRow.lotsKey], 0),
+        Object.values(overall).reduce((total, value) => total + value[summaryRow.balesKey], 0),
+      ),
       ...categories.map((category) => formatTrackerValue(
         overall[category.key]?.[summaryRow.lotsKey] ?? 0,
         overall[category.key]?.[summaryRow.balesKey] ?? 0,
@@ -111,7 +123,7 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
 
   const downloadExcel = () => {
     const worksheet = XLSX.utils.aoa_to_sheet(getExportRows());
-    worksheet["!cols"] = [{ wch: 28 }, ...categories.map(() => ({ wch: 20 }))];
+    worksheet["!cols"] = [{ wch: 28 }, { wch: 20 }, ...categories.map(() => ({ wch: 20 }))];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Cotton Tracker");
     XLSX.writeFile(workbook, `indian_cotton_tracker_${asOfDate || "today"}.xlsx`);
@@ -225,6 +237,9 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
               <th scope="col" className="sticky left-0 z-20 whitespace-nowrap border-b border-r border-gray-200 bg-gray-100 px-3 py-3 font-bold">
                 Arrival Period
               </th>
+              <th scope="col" className="min-w-36 whitespace-nowrap border-b border-r border-gray-200 px-3 py-3 text-center font-bold">
+                Overall
+              </th>
               {categories.map((category) => (
                 <th key={category.key} scope="col" className="min-w-36 whitespace-nowrap border-b border-r border-gray-200 px-3 py-3 text-center font-bold">
                   {category.label}
@@ -238,6 +253,9 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
                 <th scope="row" className="sticky left-0 z-10 whitespace-nowrap border-r border-gray-100 bg-white px-3 py-2 text-center font-semibold text-gray-800">
                   {row.period}
                 </th>
+                <td className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-center font-semibold text-gray-700">
+                  {getOverallTrackerValue(row.values)}
+                </td>
                 {categories.map((category) => (
                   <td key={category.key} className="whitespace-nowrap border-r border-gray-100 px-3 py-2 text-center text-gray-700">
                     {formatTrackerValue(
@@ -250,7 +268,7 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
             ))}
             {!loading && !error && rows.length === 0 && (
               <tr>
-                <td colSpan={Math.max(categories.length + 1, 1)} className="px-4 py-10 text-center text-sm text-gray-500">
+                <td colSpan={Math.max(categories.length + 2, 1)} className="px-4 py-10 text-center text-sm text-gray-500">
                   No arrival stock data found.
                 </td>
               </tr>
@@ -262,6 +280,9 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
                 <th scope="row" className="sticky left-0 z-20 whitespace-nowrap border-r border-t border-teal-200 bg-teal-50 px-3 py-3 text-center">
                   Overall
                 </th>
+                <td className="whitespace-nowrap border-r border-t border-teal-200 px-3 py-3 text-center">
+                  {getOverallTrackerValue(overall)}
+                </td>
                 {categories.map((category) => (
                   <td key={category.key} className="whitespace-nowrap border-r border-t border-teal-200 px-3 py-3 text-center">
                     {formatTrackerValue(
@@ -276,6 +297,12 @@ export default function IndianCottonTracker({ onBack }: { onBack: () => void }) 
                   <th scope="row" className={`sticky left-0 z-20 whitespace-nowrap border-r border-t px-3 py-3 text-center ${summaryRow.className}`}>
                     {summaryRow.label}
                   </th>
+                  <td className={`whitespace-nowrap border-r border-t px-3 py-3 text-center ${summaryRow.className}`}>
+                    {formatTrackerValue(
+                      Object.values(overall).reduce((total, value) => total + value[summaryRow.lotsKey], 0),
+                      Object.values(overall).reduce((total, value) => total + value[summaryRow.balesKey], 0),
+                    )}
+                  </td>
                   {categories.map((category) => (
                     <td key={category.key} className={`whitespace-nowrap border-r border-t px-3 py-3 text-center ${summaryRow.className}`}>
                       {formatTrackerValue(
