@@ -333,7 +333,7 @@ export default function IndianCottonUploadModal({
     setMessage({ text: "Processing file...", type: "info" });
 
     try {
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) throw new Error("The uploaded workbook has no worksheets.");
 

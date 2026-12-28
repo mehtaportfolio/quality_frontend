@@ -199,6 +199,7 @@ export default function IndianCottonColumnUpdaterModal({
         ["Keep BARGAINNO and all column headers unchanged."],
         ["Current values are included for every bargain. Edit selected columns as needed."],
         ["Arrival date is included for reference; it is updated only if selected under Columns to update."],
+        ["Selected columns shared with Cotton Arrival are updated in both tables."],
         ["Blank cells are ignored; nonblank values replace the current values."],
         ["Enter dates in dd-mm-yy format (example: 26-12-26). Numeric fields must be numbers."],
       ]);
@@ -232,6 +233,8 @@ export default function IndianCottonColumnUpdaterModal({
     setMessage({ text: "Validating the uploaded workbook...", type: "info" });
     let updated = 0;
     let unchanged = 0;
+    let arrivalUpdated = 0;
+    let arrivalRecordMissing = 0;
 
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -310,6 +313,8 @@ export default function IndianCottonColumnUpdaterModal({
         }
         updated += result.updated;
         unchanged += result.unchanged;
+        arrivalUpdated += result.arrivalUpdated ?? 0;
+        arrivalRecordMissing += result.arrivalRecordMissing ?? 0;
         uploadedRows += batch.length;
         setMessage({
           text: `Upload progress: ${Math.round((uploadedRows / rows.length) * 100)}% (${uploadedRows} of ${rows.length} bargains).`,
@@ -318,7 +323,9 @@ export default function IndianCottonColumnUpdaterModal({
       }
 
       setMessage({
-        text: `Updated ${updated} bargains. ${unchanged} bargains had no values to update.`,
+        text: `Updated ${updated} bargains and synced ${arrivalUpdated} Cotton Arrival rows. ` +
+          `${arrivalRecordMissing} bargains had no Cotton Arrival row to sync. ` +
+          `${unchanged} bargains had no values to update.`,
         type: "success",
       });
       onUploadSuccess();
@@ -327,7 +334,7 @@ export default function IndianCottonColumnUpdaterModal({
       const detail = uploadError instanceof Error ? uploadError.message : "Failed to upload column updates.";
       setMessage({
         text: updated > 0
-          ? `Upload stopped after updating ${updated} bargains. ${detail}`
+          ? `Upload stopped after updating ${updated} bargains and syncing ${arrivalUpdated} Cotton Arrival rows. ${detail}`
           : detail,
         type: "error",
       });
@@ -353,7 +360,7 @@ export default function IndianCottonColumnUpdaterModal({
               Indian Cotton Column Updater
             </h3>
             <p className="mt-1 text-sm text-gray-500">
-              Choose columns, download current values for every bargain, then upload your changes.
+              Choose columns, download current values for every bargain, then upload your changes. Shared fields are updated in Cotton Arrival too.
             </p>
           </div>
           <button

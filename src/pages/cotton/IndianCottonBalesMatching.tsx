@@ -38,6 +38,11 @@ interface BalesMismatchCategory {
     originalStock: number;
     noOfBales: number;
   }>;
+  ignoredMismatches: Array<{
+    bargainNo: string;
+    originalStock: number;
+    noOfBales: number;
+  }>;
 }
 
 interface BalesMismatchReport {
@@ -128,6 +133,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
   const [savingMismatchBargainNo, setSavingMismatchBargainNo] = useState<string | null>(null);
   const [mismatchEditError, setMismatchEditError] = useState("");
   const [mismatchEditMessage, setMismatchEditMessage] = useState("");
+  const [showIgnoredMismatches, setShowIgnoredMismatches] = useState(false);
 
   useEffect(() => {
     const value = searchValue.trim();
@@ -263,6 +269,39 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
     }
   };
 
+  const setMismatchIgnored = async (bargainNo: string, ignored: boolean) => {
+    setSavingMismatchBargainNo(bargainNo);
+    setMismatchEditError("");
+    setMismatchEditMessage("");
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/weight-shortage-details/mismatches/${encodeURIComponent(bargainNo)}/ignore`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ignored }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || "Failed to update ignored mismatch.");
+      }
+
+      setMismatchEditMessage(ignored ? "Mismatch ignored." : "Mismatch restored to active mismatches.");
+      try {
+        setMismatchReport(await fetchMismatchReport());
+      } catch (refreshError) {
+        console.error("Failed to refresh bales mismatch counts:", refreshError);
+        setMismatchEditError("Ignore setting was updated, but mismatch counts could not be refreshed.");
+      }
+    } catch (ignoreError) {
+      console.error("Failed to update ignored mismatch:", ignoreError);
+      setMismatchEditError(ignoreError instanceof Error ? ignoreError.message : "Failed to update ignored mismatch.");
+    } finally {
+      setSavingMismatchBargainNo(null);
+    }
+  };
+
   const syncSuppliers = async () => {
     setSyncingSuppliers(true);
     setError("");
@@ -295,7 +334,9 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
   const selectedMismatchCategory = mismatchReport?.categories.find((category) =>
     JSON.stringify([category.category, category.categoryType]) === selectedMismatchCategoryKey,
   ) ?? null;
-  const mismatchCategories = mismatchReport?.categories.filter((category) => category.mismatchedBargains > 0) ?? [];
+  const mismatchCategories = mismatchReport?.categories.filter((category) =>
+    category.mismatchedBargains > 0 || category.ignoredMismatches.length > 0
+  ) ?? [];
 
   const search = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -591,6 +632,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                       onClick={() => {
                         setSelectedMismatchCategoryKey(JSON.stringify([category.category, category.categoryType]));
                         setEditingMismatchBargainNo(null);
+                        setShowIgnoredMismatches(false);
                         setMismatchEditError("");
                         setMismatchEditMessage("");
                       }}
@@ -763,19 +805,30 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                 </h3>
                 <p className="mt-1 text-sm text-gray-500">Bargains with different bale totals and Original Stock</p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedMismatchCategoryKey(null);
-                  setEditingMismatchBargainNo(null);
-                  setMismatchEditError("");
-                  setMismatchEditMessage("");
-                }}
-                aria-label="Close mismatch details"
-                className="rounded-lg p-2 text-gray-500 hover:bg-gray-200 hover:text-gray-800"
-              >
-                <span aria-hidden="true" className="text-2xl leading-none">&times;</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowIgnoredMismatches((showing) => !showing)}
+                  className="rounded-lg border border-amber-200 px-3 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  {showIgnoredMismatches
+                    ? `Show active (${selectedMismatchCategory.mismatches.length})`
+                    : `Show ignored (${selectedMismatchCategory.ignoredMismatches.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMismatchCategoryKey(null);
+                    setEditingMismatchBargainNo(null);
+                    setMismatchEditError("");
+                    setMismatchEditMessage("");
+                  }}
+                  aria-label="Close mismatch details"
+                  className="rounded-lg p-2 text-gray-500 hover:bg-gray-200 hover:text-gray-800"
+                >
+                  <span aria-hidden="true" className="text-2xl leading-none">&times;</span>
+                </button>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto p-5">
@@ -789,18 +842,23 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                   {mismatchEditMessage}
                 </p>
               )}
-              {selectedMismatchCategory.mismatches.length > 0 ? (
+              {(showIgnoredMismatches
+                ? selectedMismatchCategory.ignoredMismatches
+                : selectedMismatchCategory.mismatches).length > 0 ? (
                 <table className="w-full border-collapse text-left text-sm">
                   <thead className="bg-gray-100 text-gray-700">
                     <tr>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">BARGAINNO</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Original Stock</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">No of bales</th>
+                      <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Ignore</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {selectedMismatchCategory.mismatches.map((mismatch) => {
+                    {(showIgnoredMismatches
+                      ? selectedMismatchCategory.ignoredMismatches
+                      : selectedMismatchCategory.mismatches).map((mismatch) => {
                       const rowEditing = editingMismatchBargainNo === mismatch.bargainNo;
                       const rowSaving = savingMismatchBargainNo === mismatch.bargainNo;
                       return (
@@ -823,6 +881,21 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                           </td>
                           <td className="px-3 py-2">
                             {mismatch.noOfBales.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                          </td>
+                          <td className="px-3 py-2">
+                            <label className="inline-flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={showIgnoredMismatches}
+                                onChange={(event) => void setMismatchIgnored(mismatch.bargainNo, event.target.checked)}
+                                disabled={Boolean(savingMismatchBargainNo)}
+                                aria-label={showIgnoredMismatches
+                                  ? `Stop ignoring mismatch for ${mismatch.bargainNo}`
+                                  : `Ignore mismatch for ${mismatch.bargainNo}`}
+                                className="h-4 w-4 rounded border-gray-300 text-amber-700 focus:ring-amber-500 disabled:opacity-50"
+                              />
+                              <span className="text-xs text-gray-600">Ignore</span>
+                            </label>
                           </td>
                           <td className="px-3 py-2">
                             {rowEditing ? (
@@ -867,7 +940,9 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                 </table>
               ) : (
                 <p className="rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">
-                  No mismatched bargains remain in this category and type.
+                  {showIgnoredMismatches
+                    ? "No ignored mismatches in this category and type."
+                    : "No mismatched bargains remain in this category and type."}
                 </p>
               )}
             </div>
