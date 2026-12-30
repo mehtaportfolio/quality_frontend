@@ -38,6 +38,7 @@ interface PendingBargain {
   category: string;
   categoryType: string;
   arrivalDate: string | null;
+  godownNo: string;
   missingFields: IndianCottonField[];
 }
 
@@ -137,11 +138,12 @@ export default function IndianCottonPendingModal({
         Category: bargain.category,
         "Category Type": bargain.categoryType,
         "Arrival date": formatDateDdMmYy(bargain.arrivalDate),
+        "Godown No.": bargain.godownNo,
         "Pending Fields": bargain.missingFields.join(", "),
         "Pending Field Count": bargain.missingFields.length,
       }));
       const worksheet = XLSX.utils.json_to_sheet(rows, {
-        header: ["Index", "BARGAINNO", "Category", "Category Type", "Arrival date", "Pending Fields", "Pending Field Count"],
+        header: ["Index", "BARGAINNO", "Category", "Category Type", "Arrival date", "Godown No.", "Pending Fields", "Pending Field Count"],
       });
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Results");
