@@ -35,11 +35,13 @@ interface BalesMismatchCategory {
   mismatchedBargains: number;
   mismatches: Array<{
     bargainNo: string;
+    unit: unknown;
     originalStock: number;
     noOfBales: number;
   }>;
   ignoredMismatches: Array<{
     bargainNo: string;
+    unit: unknown;
     originalStock: number;
     noOfBales: number;
   }>;
@@ -849,6 +851,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                   <thead className="bg-gray-100 text-gray-700">
                     <tr>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">BARGAINNO</th>
+                      <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Unit</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Original Stock</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">No of bales</th>
                       <th scope="col" className="border-b border-gray-200 px-3 py-2 font-semibold">Ignore</th>
@@ -864,6 +867,7 @@ export default function IndianCottonBalesMatching({ onBack }: { onBack: () => vo
                       return (
                         <tr key={mismatch.bargainNo}>
                           <td className="whitespace-nowrap px-3 py-2 font-medium text-gray-800">{mismatch.bargainNo}</td>
+                          <td className="px-3 py-2">{displayValue(mismatch.unit)}</td>
                           <td className="px-3 py-2">
                             {rowEditing ? (
                               <input

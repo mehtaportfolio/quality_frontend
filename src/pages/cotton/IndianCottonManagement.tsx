@@ -7,6 +7,7 @@ import { formatDateDdMmYy } from "../../utils/dateFormat";
 import IndianCottonWeightShortageUploadModal from "./IndianCottonWeightShortageUploadModal";
 import IndianCottonColumnUpdaterModal from "./IndianCottonColumnUpdaterModal";
 import IndianCottonHviImportModal from "./IndianCottonHviImportModal";
+import IndianCottonTrashUploadModal from "./IndianCottonTrashUploadModal";
 import IndianCottonPendingModal, { type IndianCottonStatusKey } from "./IndianCottonPendingModal";
 import IndianCottonParameterUpdateModal from "./IndianCottonParameterUpdateModal";
 import IndianCottonSamplingModal from "./IndianCottonSamplingModal";
@@ -501,6 +502,7 @@ export default function IndianCottonManagement({
   const [showArrivalUploadModal, setShowArrivalUploadModal] = useState(false);
   const [showWeightShortageUploadModal, setShowWeightShortageUploadModal] = useState(false);
   const [showHviImportModal, setShowHviImportModal] = useState(false);
+  const [showTrashUploadModal, setShowTrashUploadModal] = useState(false);
   const [showColumnUpdaterModal, setShowColumnUpdaterModal] = useState(false);
   const [syncingArrivals, setSyncingArrivals] = useState(false);
   const [arrivalSyncError, setArrivalSyncError] = useState("");
@@ -2328,6 +2330,16 @@ export default function IndianCottonManagement({
                 type="button"
                 onClick={() => {
                   setShowUploadChoice(false);
+                  setShowTrashUploadModal(true);
+                }}
+                className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
+              >
+                Trash Upload
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUploadChoice(false);
                   setShowColumnUpdaterModal(true);
                 }}
                 className="rounded-xl border-2 border-red-700 px-5 py-4 text-left font-bold text-red-700 transition hover:bg-red-50"
@@ -2404,6 +2416,15 @@ export default function IndianCottonManagement({
       {showHviImportModal && (
         <IndianCottonHviImportModal
           onClose={() => setShowHviImportModal(false)}
+          onUploadSuccess={() => {
+            void fetchSummary();
+            void fetchSamplingSummary();
+          }}
+        />
+      )}
+      {showTrashUploadModal && (
+        <IndianCottonTrashUploadModal
+          onClose={() => setShowTrashUploadModal(false)}
           onUploadSuccess={() => {
             void fetchSummary();
             void fetchSamplingSummary();
