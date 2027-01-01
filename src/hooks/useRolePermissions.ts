@@ -7,6 +7,7 @@ export const PAGE_ACCESS_OPTIONS = [
   { key: "cotton-mixing", label: "Cotton Mixing" },
   { key: "cotton-planning", label: "Cotton Planning" },
   { key: "cotton-distribution", label: "Cotton Distribution" },
+  { key: "cotton-cost-calculation", label: "Cotton Cost Calculation" },
   { key: "indian-cotton-management", label: "Indian Cotton Management" },
   { key: "imported-cotton-management", label: "Imported Cotton Management" },
   { key: "complaint", label: "Complaint Analysis" },
@@ -32,6 +33,7 @@ export const canAccessPage = (user: PageAccessUser, page: PageKey) => {
     user.page_permissions?.includes("cotton-mixing") === true ||
     user.page_permissions?.includes("cotton-planning") === true ||
     user.page_permissions?.includes("cotton-distribution") === true ||
+    user.page_permissions?.includes("cotton-cost-calculation") === true ||
     user.page_permissions?.includes("indian-cotton-management") === true ||
     user.page_permissions?.includes("imported-cotton-management") === true
   );

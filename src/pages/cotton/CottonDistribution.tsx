@@ -5,7 +5,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { useRolePermissions, type Role } from "../../hooks/useRolePermissions";
 import { API_BASE_URL } from "../../config";
-import { calculateHviGradeDistribution } from "../../utils/hviGradeDistribution";
+import { calculateHviGradeDistribution, findHviInvoiceColumn } from "../../utils/hviGradeDistribution";
 
 /* ====== CONFIG ====== */
 const excludedCols = ["LEAF", "CG", "AREA", "COUNT", "MAT", "SCI", "CSP"];
@@ -442,7 +442,10 @@ const CottonDistribution: React.FC<CottonDistributionProps> = ({ user, onBack })
     setRows(r);
 
     const lots = [...new Set(r.map((row) => String(row[1] || "").trim()).filter(Boolean))];
-    const invoices = [...new Set(r.map((row) => String(row[0] || "").trim()).filter(Boolean))];
+    const invoiceColumn = findHviInvoiceColumn(h);
+    const invoices = [...new Set(
+      r.map((row) => String(row[invoiceColumn] ?? "").trim()).filter(Boolean)
+    )];
 
     setUniqueLots(lots);
     setUniqueInvoices(invoices);

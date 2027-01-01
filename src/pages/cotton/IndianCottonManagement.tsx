@@ -2285,7 +2285,7 @@ export default function IndianCottonManagement({
                 &times;
               </button>
             </div>
-            <div className="grid gap-3 p-6">
+            <div className="grid max-h-[70vh] gap-3 overflow-y-auto p-6">
               <button
                 type="button"
                 onClick={() => {

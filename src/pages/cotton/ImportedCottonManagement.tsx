@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import * as XLSX from "xlsx";
 import { API_BASE_URL } from "../../config";
 import { canAccessPage, useRolePermissions, type PageAccessUser } from "../../hooks/useRolePermissions";
 import { type HviGradeDistributionRow, type HviGradeRule } from "../../utils/hviGradeDistribution";
+import ImportedCottonColumnUpdaterModal from "./ImportedCottonColumnUpdaterModal";
 import LotNowCurrentStockUploadModal from "./LotNowCurrentStockUploadModal";
 import LotNowCurrentStockTable, { ColumnMultiValueApplyFilter } from "./LotNowCurrentStockTable";
 
@@ -211,11 +212,34 @@ interface HviGradeDistributionRecord extends HviGradeDistributionRow {
   created_at?: string;
 }
 
+interface LotPlanningDraft {
+  plannedStock: string;
+  issueToUnit: string;
+  product: string;
+}
+
+interface SupplierHviLotPlanningUploadRow {
+  invoice_no: string;
+  lot_no: string;
+  planned_stock: number;
+  issue_to_unit: string;
+  product: string;
+}
+
+const SUPPLIER_HVI_LOT_PLANNING_UPLOAD_COLUMNS = [
+  "invoice_no",
+  "lot_no",
+  "planned_stock",
+  "issue_to_unit",
+  "product",
+] as const;
+
 const SUPPLIER_HVI_RESULT_COLUMNS = [
   { key: "lot_no", label: "Lot No." },
   { key: "invoice no", label: "Invoice No." },
   { key: "no of bales", label: "No. of Bales" },
   { key: "planned_stock", label: "Planned Stock" },
+  { key: "balance", label: "Balance" },
   { key: "issue_to_unit", label: "Issue to Unit" },
   { key: "product", label: "Product" },
   { key: "fine_mic_below_3.8", label: "Fine MIC Below 3.8" },
@@ -236,12 +260,29 @@ const SUPPLIER_HVI_RESULT_COLUMNS = [
   { key: "trash", label: "Trash" },
 ] as const;
 const SUPPLIER_HVI_PARAMETER_COLUMNS = SUPPLIER_HVI_RESULT_COLUMNS.filter(
+  (column) =>
+    column.key !== "lot_no" &&
+    column.key !== "invoice no" &&
+    column.key !== "no of bales" &&
+    column.key !== "planned_stock" &&
+    column.key !== "balance"
+);
+const SUPPLIER_HVI_VALUE_COLUMNS = SUPPLIER_HVI_RESULT_COLUMNS.filter(
   (column) => column.key !== "lot_no" && column.key !== "invoice no"
 );
-const SUPPLIER_HVI_INTEGER_COLUMNS = new Set(["no of bales", "fine_mic_below_3.8"]);
-const SUPPLIER_HVI_TOTAL_COLUMNS = new Set(["no of bales", "fine_mic_below_3.8", "planned_stock"]);
-const SUPPLIER_HVI_HIDDEN_BY_DEFAULT = new Set([
+const SUPPLIER_HVI_INTEGER_COLUMNS = new Set([
+  "no of bales",
   "planned_stock",
+  "balance",
+  "fine_mic_below_3.8",
+]);
+const SUPPLIER_HVI_TOTAL_COLUMNS = new Set([
+  "no of bales",
+  "fine_mic_below_3.8",
+  "planned_stock",
+  "balance",
+]);
+const SUPPLIER_HVI_HIDDEN_BY_DEFAULT = new Set([
   "issue_to_unit",
   "product",
   "sfi",
@@ -265,10 +306,61 @@ async function requestCottonApi<T>(path: string, init?: RequestInit): Promise<T>
 
 function formatSupplierHviValue(column: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "number" && Number.isFinite(value) && !SUPPLIER_HVI_INTEGER_COLUMNS.has(column)) {
+  if (SUPPLIER_HVI_INTEGER_COLUMNS.has(column)) {
+    const numericValue = getSupplierHviNumber(value);
+    return numericValue === null ? String(value) : String(Math.round(numericValue));
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
     return value.toFixed(2);
   }
   return String(value);
+}
+
+function formatSupplierHviExportValue(column: string, value: unknown): unknown {
+  if (value === null || value === undefined || value === "") return "";
+  if (SUPPLIER_HVI_INTEGER_COLUMNS.has(column)) {
+    const numericValue = getSupplierHviNumber(value);
+    return numericValue === null ? value : Math.round(numericValue);
+  }
+  return typeof value === "number" && Number.isFinite(value)
+    ? Number(value.toFixed(2))
+    : value;
+}
+
+function getSupplierHviBalance(row: SupplierHviResult): number | null {
+  const bales = getSupplierHviNumber(row["no of bales"]);
+  if (bales === null) return null;
+  const plannedStockValue = row.planned_stock;
+  const plannedStock = plannedStockValue === null || plannedStockValue === undefined || plannedStockValue === ""
+    ? 0
+    : getSupplierHviNumber(plannedStockValue);
+  return plannedStock === null ? null : bales - plannedStock;
+}
+
+function getSupplierHviNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : null;
+}
+
+function getSupplierHviValue(row: SupplierHviResult, column: string): unknown {
+  return column === "balance" ? getSupplierHviBalance(row) : row[column];
+}
+
+function getLotPlanningPlannedStock(row: SupplierHviResult, draft?: LotPlanningDraft): number | null {
+  if (draft) {
+    return draft.plannedStock.trim() === "" ? 0 : getSupplierHviNumber(draft.plannedStock);
+  }
+  return row.planned_stock === null || row.planned_stock === undefined || row.planned_stock === ""
+    ? 0
+    : getSupplierHviNumber(row.planned_stock);
+}
+
+function getLotPlanningBalance(row: SupplierHviResult, draft?: LotPlanningDraft): number | null {
+  const bales = getSupplierHviNumber(row["no of bales"]);
+  const plannedStock = getLotPlanningPlannedStock(row, draft);
+  return bales === null || plannedStock === null ? null : bales - plannedStock;
 }
 
 function normalizeHviGradeParameter(value: string | null): string {
@@ -897,6 +989,7 @@ export default function ImportedCottonManagement({
   const [dashboardSchemeFilters, setDashboardSchemeFilters] = useState<string[]>([]);
   const [showAwaitingSupplierInvoices, setShowAwaitingSupplierInvoices] = useState(false);
   const [showStockMatch, setShowStockMatch] = useState(false);
+  const [refreshingImportedCurrentStock, setRefreshingImportedCurrentStock] = useState(false);
   const [stockMatches, setStockMatches] = useState<ImportedCottonStockMismatch[]>([]);
   const [stockMatchesLoading, setStockMatchesLoading] = useState(false);
   const [stockMatchesError, setStockMatchesError] = useState("");
@@ -907,6 +1000,7 @@ export default function ImportedCottonManagement({
   const [stockMatchSaveError, setStockMatchSaveError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [showLotNowStockModal, setShowLotNowStockModal] = useState(false);
+  const [showColumnUpdaterModal, setShowColumnUpdaterModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formValues, setFormValues] = useState<ImportedCottonFormValues>(() => createFormValues());
   const [varietyWtSuggestions, setVarietyWtSuggestions] = useState<string[]>([]);
@@ -926,6 +1020,7 @@ export default function ImportedCottonManagement({
   const [hviVarietyFilter, setHviVarietyFilter] = useState("");
   const [hviContractFilters, setHviContractFilters] = useState<string[]>([]);
   const [supplierHviInvoiceFilter, setSupplierHviInvoiceFilter] = useState("");
+  const [supplierHviBalanceFilter, setSupplierHviBalanceFilter] = useState<"all" | "balance">("all");
   const [hviDistributionInvoiceFilter, setHviDistributionInvoiceFilter] = useState("");
   const [selectedHviParameters, setSelectedHviParameters] = useState<string[]>(
     () => SUPPLIER_HVI_PARAMETER_COLUMNS
@@ -937,16 +1032,23 @@ export default function ImportedCottonManagement({
   const [supplierHviLoading, setSupplierHviLoading] = useState(false);
   const [supplierHviError, setSupplierHviError] = useState("");
   const [showLotPlanningModal, setShowLotPlanningModal] = useState(false);
+  const [showLotPlanningUpload, setShowLotPlanningUpload] = useState(false);
+  const [lotPlanningUploadSaving, setLotPlanningUploadSaving] = useState(false);
+  const [lotPlanningUploadError, setLotPlanningUploadError] = useState("");
+  const [lotPlanningUploadMessage, setLotPlanningUploadMessage] = useState("");
+  const [lotPlanningVarietyFilter, setLotPlanningVarietyFilter] = useState("");
+  const [lotPlanningContractFilters, setLotPlanningContractFilters] = useState<string[]>([]);
+  const [lotPlanningSchemeFilters, setLotPlanningSchemeFilters] = useState<string[]>([]);
+  const [lotPlanningBalanceFilter, setLotPlanningBalanceFilter] = useState<"all" | "zero" | "remaining">("all");
   const [lotPlanningInvoice, setLotPlanningInvoice] = useState("");
   const [lotPlanningResults, setLotPlanningResults] = useState<SupplierHviResult[]>([]);
   const [lotPlanningLoading, setLotPlanningLoading] = useState(false);
   const [lotPlanningError, setLotPlanningError] = useState("");
-  const [editingLotPlanningNo, setEditingLotPlanningNo] = useState<string | null>(null);
-  const [lotPlanningDraft, setLotPlanningDraft] = useState({
-    plannedStock: "",
-    issueToUnit: "",
-    product: "",
-  });
+  const [lotPlanningMessage, setLotPlanningMessage] = useState("");
+  const [isLotPlanningEditing, setIsLotPlanningEditing] = useState(false);
+  const [lotPlanningDraft, setLotPlanningDraft] = useState<Record<string, LotPlanningDraft>>({});
+  const [lotPlanningCopySource, setLotPlanningCopySource] = useState("");
+  const [selectedLotPlanningLots, setSelectedLotPlanningLots] = useState<string[]>([]);
   const [lotPlanningSaving, setLotPlanningSaving] = useState(false);
   const [hviDistributionRows, setHviDistributionRows] = useState<HviGradeDistributionRecord[]>([]);
   const [hviDistributionLoading, setHviDistributionLoading] = useState(false);
@@ -956,6 +1058,7 @@ export default function ImportedCottonManagement({
   const [hviGradeMasterError, setHviGradeMasterError] = useState("");
   const detailsHeaderCellRefs = useRef<Array<HTMLTableCellElement | null>>([]);
   const [detailsColumnWidths, setDetailsColumnWidths] = useState<number[]>([]);
+  const lotPlanningUploadInputRef = useRef<HTMLInputElement>(null);
 
   const hviVarietyOptions = useMemo(() => [...new Set(
     records.map((record) => String(record.variety ?? "").trim()).filter(Boolean)
@@ -980,18 +1083,78 @@ export default function ImportedCottonManagement({
     hviVarietyFilter,
     hviContractFilters,
   ]);
-  const lotPlanningInvoiceOptions = useMemo(() => [...new Set(
-    records.map((record) => String(record.invoice_no ?? "").trim()).filter(Boolean)
-  )].sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" })), [records]);
+  const lotPlanningVarietyOptions = useMemo(
+    () => getExistingValues(records, "variety"),
+    [records]
+  );
+  const lotPlanningContractOptions = useMemo(() => getExistingValues(
+    records.filter((record) =>
+      !lotPlanningVarietyFilter || String(record.variety ?? "").trim() === lotPlanningVarietyFilter
+    ),
+    "contract_no"
+  ), [records, lotPlanningVarietyFilter]);
+  const lotPlanningSchemeOptions = useMemo(() => getExistingValues(
+    records.filter((record) =>
+      (!lotPlanningVarietyFilter || String(record.variety ?? "").trim() === lotPlanningVarietyFilter) &&
+      (lotPlanningContractFilters.length === 0 ||
+        lotPlanningContractFilters.includes(String(record.contract_no ?? "").trim()))
+    ),
+    "scheme"
+  ), [records, lotPlanningVarietyFilter, lotPlanningContractFilters]);
+  const lotPlanningInvoiceOptions = useMemo(() => getExistingValues(
+    records.filter((record) =>
+      (!lotPlanningVarietyFilter || String(record.variety ?? "").trim() === lotPlanningVarietyFilter) &&
+      (lotPlanningContractFilters.length === 0 ||
+        lotPlanningContractFilters.includes(String(record.contract_no ?? "").trim())) &&
+      (lotPlanningSchemeFilters.length === 0 ||
+        lotPlanningSchemeFilters.includes(String(record.scheme ?? "").trim()))
+    ),
+    "invoice_no"
+  ), [records, lotPlanningVarietyFilter, lotPlanningContractFilters, lotPlanningSchemeFilters]);
+  const filteredLotPlanningResults = useMemo(() => lotPlanningResults.filter((row) => {
+    const balance = getLotPlanningBalance(row);
+    if (lotPlanningBalanceFilter === "zero") return balance === 0;
+    if (lotPlanningBalanceFilter === "remaining") return balance !== null && balance > 0;
+    return true;
+  }), [lotPlanningBalanceFilter, lotPlanningResults]);
+  const lotPlanningOverall = useMemo(() => {
+    let noOfBalesTotal = 0;
+    let plannedStockTotal = 0;
+    let hasValidBaleCounts = true;
+    let hasValidPlannedStock = true;
+
+    for (const row of filteredLotPlanningResults) {
+      const noOfBales = getSupplierHviNumber(row["no of bales"]);
+      const plannedStock = getLotPlanningPlannedStock(row, lotPlanningDraft[row.lot_no]);
+      if (noOfBales === null) hasValidBaleCounts = false;
+      else noOfBalesTotal += noOfBales;
+      if (plannedStock === null) hasValidPlannedStock = false;
+      else plannedStockTotal += plannedStock;
+    }
+
+    return {
+      noOfBales: hasValidBaleCounts ? noOfBalesTotal : null,
+      plannedStock: hasValidPlannedStock ? plannedStockTotal : null,
+      balance: hasValidBaleCounts && hasValidPlannedStock
+        ? noOfBalesTotal - plannedStockTotal
+        : null,
+    };
+  }, [filteredLotPlanningResults, lotPlanningDraft]);
   const visibleSupplierHviColumns = SUPPLIER_HVI_RESULT_COLUMNS.filter((column) =>
     column.key === "lot_no" ||
     column.key === "invoice no" ||
+    column.key === "no of bales" ||
+    column.key === "planned_stock" ||
+    column.key === "balance" ||
     selectedHviParameters.includes(column.key)
   );
+  const filteredSupplierHviResults = useMemo(() => supplierHviBalanceFilter === "balance"
+    ? supplierHviResults.filter((row) => (getSupplierHviBalance(row) ?? 0) > 0)
+    : supplierHviResults, [supplierHviBalanceFilter, supplierHviResults]);
   const supplierHviOverall = useMemo(() => Object.fromEntries(
-    SUPPLIER_HVI_PARAMETER_COLUMNS.map(({ key }) => {
-      const values = supplierHviResults.map((row) => ({
-        value: row[key],
+    SUPPLIER_HVI_VALUE_COLUMNS.map(({ key }) => {
+      const values = filteredSupplierHviResults.map((row) => ({
+        value: getSupplierHviValue(row, key),
         weight: row["no of bales"],
       })).filter((entry): entry is { value: number; weight: unknown } =>
         typeof entry.value === "number" && Number.isFinite(entry.value)
@@ -1016,7 +1179,7 @@ export default function ImportedCottonManagement({
       );
       return [key, weightedTotal / totalBales];
     })
-  ), [supplierHviResults]);
+  ), [filteredSupplierHviResults]);
   const hviGradeLimitByParameter = useMemo(() => hviGradeMaster.reduce((limits, grade) => {
     const gradeName = grade.grade?.trim();
     if (gradeName) {
@@ -1042,6 +1205,45 @@ export default function ImportedCottonManagement({
       if (!signal?.aborted) setLoading(false);
     }
   }, []);
+
+  const refreshImportedCurrentStock = async () => {
+    setRefreshingImportedCurrentStock(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/lot-now-current-stock/sync-imported-current-stock`, {
+        method: "POST",
+      });
+      let result: { success?: boolean; updated?: number; error?: string } | null;
+      try {
+        result = await response.json() as { success?: boolean; updated?: number; error?: string };
+      } catch {
+        throw new Error("The Lot Now Stock API returned an invalid response.");
+      }
+      if (
+        !result ||
+        !response.ok ||
+        !result.success ||
+        typeof result.updated !== "number" ||
+        !Number.isFinite(result.updated)
+      ) {
+        throw new Error(result?.error || "Failed to refresh Current Stock in Imported Cotton Details.");
+      }
+
+      const updatedRecords = await requestImportedCotton<ImportedCottonRecord[]>("");
+      setRecords(updatedRecords);
+      setMessage(`Current Stock refreshed for ${result.updated} imported-cotton row(s).`);
+    } catch (refreshError) {
+      console.error("Imported cotton Current Stock refresh failed:", refreshError);
+      setError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : "Failed to refresh Current Stock in Imported Cotton Details."
+      );
+    } finally {
+      setRefreshingImportedCurrentStock(false);
+    }
+  };
 
   const loadSupplierHviResults = useCallback(async (invoiceNo: string, signal?: AbortSignal) => {
     setSupplierHviLoading(true);
@@ -1738,6 +1940,17 @@ export default function ImportedCottonManagement({
     }
   };
 
+  const clearLotPlanningResults = () => {
+    setLotPlanningInvoice("");
+    setLotPlanningResults([]);
+    setLotPlanningDraft({});
+    setIsLotPlanningEditing(false);
+    setLotPlanningCopySource("");
+    setSelectedLotPlanningLots([]);
+    setLotPlanningError("");
+    setLotPlanningMessage("");
+  };
+
   const loadLotPlanningResults = async () => {
     const invoiceNo = lotPlanningInvoice.trim();
     if (!lotPlanningInvoiceOptions.includes(invoiceNo)) {
@@ -1747,13 +1960,25 @@ export default function ImportedCottonManagement({
 
     setLotPlanningLoading(true);
     setLotPlanningError("");
+    setLotPlanningMessage("");
     setLotPlanningResults([]);
-    setEditingLotPlanningNo(null);
+    setLotPlanningDraft({});
+    setIsLotPlanningEditing(false);
+    setSelectedLotPlanningLots([]);
+    setLotPlanningCopySource("");
     try {
       const data = await requestCottonApi<SupplierHviResult[]>(
         `/api/cotton/supplier-hvi-results?invoice_no=${encodeURIComponent(invoiceNo)}`
       );
       setLotPlanningResults(data);
+      setLotPlanningDraft(Object.fromEntries(data.map((row) => [row.lot_no, {
+        plannedStock: row.planned_stock === null || row.planned_stock === undefined
+          ? ""
+          : String(row.planned_stock),
+        issueToUnit: String(row.issue_to_unit ?? ""),
+        product: String(row.product ?? ""),
+      }])));
+      setLotPlanningCopySource(data[0]?.lot_no ?? "");
     } catch (loadError) {
       console.error("Supplier HVI lot planning fetch failed:", loadError);
       setLotPlanningError(
@@ -1764,50 +1989,119 @@ export default function ImportedCottonManagement({
     }
   };
 
-  const saveLotPlanning = async (lotNo: string) => {
-    const plannedStock = Number(lotPlanningDraft.plannedStock);
-    if (!lotPlanningDraft.plannedStock.trim() || !Number.isFinite(plannedStock) || plannedStock < 0) {
-      setLotPlanningError("Enter a non-negative planned stock amount.");
+  const copyLotPlanningValuesToSelected = () => {
+    const sourceDraft = lotPlanningDraft[lotPlanningCopySource];
+    if (!sourceDraft) {
+      setLotPlanningError("Choose a source lot to copy from.");
       return;
+    }
+
+    const targetLots = selectedLotPlanningLots.filter((lotNo) => lotNo !== lotPlanningCopySource);
+    if (targetLots.length === 0) {
+      setLotPlanningError("Select one or more target lots other than the source lot.");
+      return;
+    }
+
+    setLotPlanningDraft((current) => {
+      const next = { ...current };
+      for (const lotNo of targetLots) {
+        const targetDraft = next[lotNo];
+        if (targetDraft) {
+          next[lotNo] = {
+            ...targetDraft,
+            issueToUnit: sourceDraft.issueToUnit,
+            product: sourceDraft.product,
+          };
+        }
+      }
+      return next;
+    });
+    setLotPlanningError("");
+  };
+
+  const cancelLotPlanningEdit = () => {
+    setLotPlanningDraft(Object.fromEntries(lotPlanningResults.map((row) => [row.lot_no, {
+      plannedStock: row.planned_stock === null || row.planned_stock === undefined
+        ? ""
+        : String(row.planned_stock),
+      issueToUnit: String(row.issue_to_unit ?? ""),
+      product: String(row.product ?? ""),
+    }])));
+    setIsLotPlanningEditing(false);
+    setSelectedLotPlanningLots([]);
+    setLotPlanningError("");
+  };
+
+  const saveAllLotPlanning = async () => {
+    if (lotPlanningResults.length === 0) return;
+
+    const planningRows: Array<{
+      lot_no: string;
+      planned_stock: number;
+      issue_to_unit: string;
+      product: string;
+    }> = [];
+    for (const row of lotPlanningResults) {
+      const draft = lotPlanningDraft[row.lot_no];
+      const plannedStockText = draft?.plannedStock.trim() ?? "";
+      const plannedStock = Number(plannedStockText);
+      if (!plannedStockText || !Number.isFinite(plannedStock) || plannedStock < 0) {
+        setLotPlanningError(`Enter a non-negative Planned Stock for lot ${row.lot_no}.`);
+        return;
+      }
+      if (!draft) {
+        setLotPlanningError(`Planning details for lot ${row.lot_no} are missing.`);
+        return;
+      }
+      planningRows.push({
+        lot_no: row.lot_no,
+        planned_stock: plannedStock,
+        issue_to_unit: draft.issueToUnit,
+        product: draft.product,
+      });
     }
 
     setLotPlanningSaving(true);
     setLotPlanningError("");
+    setLotPlanningMessage("");
     try {
       const updatedPlanning = await requestCottonApi<{
-        supplierRowsUpdated: number;
-        importedCottonUpdated: number;
-      }>("/api/cotton/supplier-hvi-lot-planning", {
+        lotsUpdated: number;
+      }>("/api/cotton/supplier-hvi-lot-planning/bulk", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           invoice_no: lotPlanningInvoice.trim(),
-          lot_no: lotNo,
-          planned_stock: plannedStock,
-          issue_to_unit: lotPlanningDraft.issueToUnit,
-          product: lotPlanningDraft.product,
+          rows: planningRows,
         }),
       });
-      if (updatedPlanning.supplierRowsUpdated < 1) {
-        throw new Error("No supplier HVI lot was updated.");
+      if (updatedPlanning.lotsUpdated !== planningRows.length) {
+        throw new Error("Not all lot planning rows were saved.");
       }
 
-      const updatedValues = {
-        planned_stock: plannedStock,
-        issue_to_unit: lotPlanningDraft.issueToUnit.trim() || null,
-        product: lotPlanningDraft.product.trim() || null,
-      };
-      setLotPlanningResults((current) => current.map((row) =>
-        row.lot_no === lotNo ? { ...row, ...updatedValues } : row
-      ));
-      setSupplierHviResults((current) => current.map((row) =>
-        row.lot_no === lotNo ? { ...row, ...updatedValues } : row
-      ));
-      setEditingLotPlanningNo(null);
-      setMessage(`Lot ${lotNo} planning details saved.`);
+      const updatedValuesByLot = new Map(planningRows.map((row) => [row.lot_no, {
+        planned_stock: row.planned_stock,
+        issue_to_unit: row.issue_to_unit.trim() || null,
+        product: row.product.trim() || null,
+      }]));
+      const applyUpdatedPlanning = (rows: SupplierHviResult[]) => rows.map((row) => {
+        const updatedValues = updatedValuesByLot.get(row.lot_no);
+        return updatedValues ? { ...row, ...updatedValues } : row;
+      });
+      setLotPlanningResults(applyUpdatedPlanning);
+      setSupplierHviResults(applyUpdatedPlanning);
+      setLotPlanningDraft(Object.fromEntries(planningRows.map((row) => [row.lot_no, {
+        plannedStock: String(row.planned_stock),
+        issueToUnit: row.issue_to_unit,
+        product: row.product,
+      }])));
+      setIsLotPlanningEditing(false);
+      setSelectedLotPlanningLots([]);
+      setMessage(`Saved planning for ${updatedPlanning.lotsUpdated} lot(s).`);
+      setLotPlanningMessage(`Saved planning for ${updatedPlanning.lotsUpdated} lot(s).`);
       await loadRecords();
     } catch (saveError) {
-      console.error("Supplier HVI lot planning update failed:", saveError);
+      console.error("Bulk supplier HVI lot planning update failed:", saveError);
       setLotPlanningError(
         saveError instanceof Error ? saveError.message : "Failed to save lot planning details."
       );
@@ -1816,29 +2110,167 @@ export default function ImportedCottonManagement({
     }
   };
 
+  const downloadLotPlanningUploadTemplate = () => {
+    setLotPlanningUploadError("");
+    try {
+      const worksheet = XLSX.utils.aoa_to_sheet([[
+        ...SUPPLIER_HVI_LOT_PLANNING_UPLOAD_COLUMNS,
+      ]]);
+      const instructions = XLSX.utils.aoa_to_sheet([
+        ["Supplier HVI Lot Planning Upload Instructions"],
+        ["Keep all column headers unchanged. Invoice and lot numbers must match existing Supplier HVI rows."],
+        ["Planned Stock is added to the existing Planned Stock value."],
+        ['Nonblank Issue to Unit and Product values are appended to existing values using " & ".'],
+      ]);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Lot Planning");
+      XLSX.utils.book_append_sheet(workbook, instructions, "Instructions");
+      XLSX.writeFile(workbook, "supplier_hvi_lot_planning_template.xlsx");
+    } catch (downloadError) {
+      console.error("Supplier HVI lot planning template download failed:", downloadError);
+      setLotPlanningUploadError(
+        downloadError instanceof Error ? downloadError.message : "Failed to download the upload template."
+      );
+    }
+  };
+
+  const handleLotPlanningExcelUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setLotPlanningUploadSaving(true);
+    setLotPlanningUploadError("");
+    setLotPlanningUploadMessage("");
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) throw new Error("The uploaded workbook has no worksheets.");
+      const worksheet = workbook.Sheets[firstSheetName];
+      const headerRows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+        header: 1,
+        blankrows: false,
+      });
+      const headers = headerRows[0]?.map((header) => String(header ?? "")) ?? [];
+      const duplicateHeaders = headers.filter((header, index) => headers.indexOf(header) !== index);
+      if (duplicateHeaders.length > 0) {
+        throw new Error(`The template contains duplicate columns: ${[...new Set(duplicateHeaders)].join(", ")}`);
+      }
+      const missingColumns = SUPPLIER_HVI_LOT_PLANNING_UPLOAD_COLUMNS.filter(
+        (column) => !headers.includes(column)
+      );
+      if (missingColumns.length > 0) {
+        throw new Error(`The template is missing columns: ${missingColumns.join(", ")}`);
+      }
+      const unsupportedColumns = headers.filter((header) =>
+        !SUPPLIER_HVI_LOT_PLANNING_UPLOAD_COLUMNS.some((column) => column === header)
+      );
+      if (unsupportedColumns.length > 0) {
+        throw new Error(`The template contains unsupported columns: ${unsupportedColumns.join(", ")}`);
+      }
+
+      const sourceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+        defval: null,
+        raw: true,
+      }).filter((row) => SUPPLIER_HVI_LOT_PLANNING_UPLOAD_COLUMNS.some((column) => {
+        const value = row[column];
+        return value !== null && value !== undefined && !(typeof value === "string" && value.trim() === "");
+      }));
+      if (sourceRows.length === 0) throw new Error("The uploaded file contains no data rows.");
+
+      const seenInvoiceLots = new Set<string>();
+      const uploadRows: SupplierHviLotPlanningUploadRow[] = sourceRows.map((row, index) => {
+        const rowNumber = index + 2;
+        const readText = (column: "invoice_no" | "lot_no" | "issue_to_unit" | "product") => {
+          const value = row[column];
+          if (value === null || value === undefined || value === "") return "";
+          if (typeof value !== "string" && typeof value !== "number") {
+            throw new Error(`Row ${rowNumber}: "${column}" must be text.`);
+          }
+          return String(value).trim();
+        };
+
+        const invoiceNo = readText("invoice_no");
+        const lotNo = readText("lot_no");
+        if (!invoiceNo) throw new Error(`Row ${rowNumber}: "invoice_no" is required.`);
+        if (!lotNo) throw new Error(`Row ${rowNumber}: "lot_no" is required.`);
+
+        const plannedStockValue = row.planned_stock;
+        const plannedStock = typeof plannedStockValue === "number"
+          ? plannedStockValue
+          : typeof plannedStockValue === "string" && plannedStockValue.trim() !== ""
+            ? Number(plannedStockValue)
+            : Number.NaN;
+        if (!Number.isFinite(plannedStock) || plannedStock < 0) {
+          throw new Error(`Row ${rowNumber}: "planned_stock" must be a non-negative number.`);
+        }
+
+        const invoiceLotKey = JSON.stringify([invoiceNo, lotNo]);
+        if (seenInvoiceLots.has(invoiceLotKey)) {
+          throw new Error(`Row ${rowNumber}: lot "${lotNo}" appears more than once for invoice "${invoiceNo}".`);
+        }
+        seenInvoiceLots.add(invoiceLotKey);
+
+        return {
+          invoice_no: invoiceNo,
+          lot_no: lotNo,
+          planned_stock: plannedStock,
+          issue_to_unit: readText("issue_to_unit"),
+          product: readText("product"),
+        };
+      });
+
+      const uploadedPlanning = await requestCottonApi<{ rowsUpdated: number }>(
+        "/api/cotton/supplier-hvi-lot-planning/upload",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rows: uploadRows }),
+        }
+      );
+      if (uploadedPlanning.rowsUpdated !== uploadRows.length) {
+        throw new Error("The upload did not update every lot planning row.");
+      }
+
+      const affectedInvoiceNumbers = new Set(uploadRows.map((row) => row.invoice_no));
+      setLotPlanningUploadMessage(`Updated planning for ${uploadedPlanning.rowsUpdated} uploaded row(s).`);
+      await loadRecords();
+
+      const currentLotPlanningInvoice = lotPlanningInvoice.trim();
+      if (affectedInvoiceNumbers.has(currentLotPlanningInvoice)) {
+        await loadLotPlanningResults();
+      }
+      const currentHviInvoice = supplierHviInvoiceFilter.trim();
+      if (
+        affectedInvoiceNumbers.has(currentHviInvoice) &&
+        supplierHviInvoiceOptions.includes(currentHviInvoice)
+      ) {
+        await loadSupplierHviResults(currentHviInvoice);
+      }
+    } catch (uploadError) {
+      console.error("Supplier HVI lot planning Excel upload failed:", uploadError);
+      setLotPlanningUploadError(
+        uploadError instanceof Error ? uploadError.message : "Failed to upload lot planning data."
+      );
+    } finally {
+      setLotPlanningUploadSaving(false);
+      if (lotPlanningUploadInputRef.current) lotPlanningUploadInputRef.current.value = "";
+    }
+  };
+
   const downloadSupplierHviExcel = () => {
     try {
       const supplierExportRows: unknown[][] = [
         visibleSupplierHviColumns.map((column) => column.label),
-        ...supplierHviResults.map((row) => visibleSupplierHviColumns.map((column) => {
-          const value = row[column.key];
-          return typeof value === "number" &&
-            Number.isFinite(value) &&
-            !SUPPLIER_HVI_INTEGER_COLUMNS.has(column.key)
-            ? Number(value.toFixed(2))
-            : value ?? "";
-        })),
+        ...filteredSupplierHviResults.map((row) => visibleSupplierHviColumns.map((column) =>
+          formatSupplierHviExportValue(column.key, getSupplierHviValue(row, column.key))
+        )),
         visibleSupplierHviColumns.map((column) => {
           const value = column.key === "lot_no"
             ? "Overall Avg / Total"
             : column.key === "invoice no"
               ? "—"
               : supplierHviOverall[column.key];
-          return typeof value === "number" &&
-            Number.isFinite(value) &&
-            !SUPPLIER_HVI_INTEGER_COLUMNS.has(column.key)
-            ? Number(value.toFixed(2))
-            : value ?? "";
+          return formatSupplierHviExportValue(column.key, value);
         }),
       ];
       const worksheet = XLSX.utils.aoa_to_sheet(supplierExportRows);
@@ -1946,10 +2378,20 @@ export default function ImportedCottonManagement({
                     role="menuitem"
                     onClick={() => {
                       setShowAddMenu(false);
-                      setLotPlanningInvoice("");
-                      setLotPlanningResults([]);
-                      setLotPlanningError("");
-                      setEditingLotPlanningNo(null);
+                      setShowColumnUpdaterModal(true);
+                    }}
+                    className="w-full rounded px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    Imported Cotton Column Updater
+                  </button>
+                )}
+                {permissions.canEdit && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowAddMenu(false);
+                      clearLotPlanningResults();
                       setShowLotPlanningModal(true);
                     }}
                     className="w-full rounded px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
@@ -2070,16 +2512,32 @@ export default function ImportedCottonManagement({
               </label>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <ColumnMultiValueApplyFilter
-                label="Parameters"
-                options={SUPPLIER_HVI_PARAMETER_COLUMNS.map((column) => ({
-                  value: column.key,
-                  label: column.label,
-                }))}
-                selectedValues={selectedHviParameters}
-                includeAllOption
-                onApply={setSelectedHviParameters}
-              />
+              <div className="flex flex-wrap items-end gap-3">
+                <ColumnMultiValueApplyFilter
+                  label="Parameters"
+                  options={SUPPLIER_HVI_PARAMETER_COLUMNS.map((column) => ({
+                    value: column.key,
+                    label: column.label,
+                  }))}
+                  selectedValues={selectedHviParameters}
+                  includeAllOption
+                  onApply={setSelectedHviParameters}
+                />
+                <label className="space-y-1 text-sm font-medium text-gray-700">
+                  <span className="block">Balance</span>
+                  <select
+                    aria-label="Filter HVI results by balance"
+                    value={supplierHviBalanceFilter}
+                    onChange={(event) => setSupplierHviBalanceFilter(
+                      event.target.value === "balance" ? "balance" : "all"
+                    )}
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-2"
+                  >
+                    <option value="all">All lots</option>
+                    <option value="balance">Balance lots</option>
+                  </select>
+                </label>
+              </div>
               <button
                 type="button"
                 aria-label="Download HVI results and grade distribution as Excel"
@@ -2131,10 +2589,12 @@ export default function ImportedCottonManagement({
                     <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">Select an invoice number from imported cotton details to view results.</td></tr>
                   ) : supplierHviResults.length === 0 ? (
                     <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">No supplier HVI results found for this invoice.</td></tr>
-                  ) : supplierHviResults.map((row) => (
+                  ) : filteredSupplierHviResults.length === 0 ? (
+                    <tr><td colSpan={visibleSupplierHviColumns.length} className="px-4 py-6 text-center text-gray-500">No balance lots found for this invoice.</td></tr>
+                  ) : filteredSupplierHviResults.map((row) => (
                     <tr key={row.lot_no} className="text-gray-700">
                       {visibleSupplierHviColumns.map((column) => {
-                        const value = row[column.key];
+                        const value = getSupplierHviValue(row, column.key);
                         return (
                           <td key={column.key} className="whitespace-nowrap px-3 py-2">
                             {formatSupplierHviValue(column.key, value)}
@@ -2146,7 +2606,7 @@ export default function ImportedCottonManagement({
                 </tbody>
                 {!supplierHviLoading &&
                   supplierHviInvoiceOptions.includes(supplierHviInvoiceFilter.trim()) &&
-                  supplierHviResults.length > 0 && (
+                  filteredSupplierHviResults.length > 0 && (
                     <tfoot className="border-t-2 border-sky-200 bg-sky-50 font-bold text-sky-900">
                       <tr>
                         {visibleSupplierHviColumns.map((column) => {
@@ -2316,7 +2776,7 @@ export default function ImportedCottonManagement({
                 </div>
               )}
               <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-                <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
+                <table className="min-w-full divide-y divide-gray-200 text-center text-sm">
                   <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
                     <tr>
                       {["Invoice No.", "Original Stock", "No of Bales"].map((column) => (
@@ -2773,6 +3233,8 @@ export default function ImportedCottonManagement({
           <LotNowCurrentStockTable
             includeArrivalDate
             arrivalDateMatch="invoice-no"
+            onRefreshImportedCurrentStock={() => void refreshImportedCurrentStock()}
+            refreshingImportedCurrentStock={refreshingImportedCurrentStock}
           />
         ) : (
           <p role="status" className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">
@@ -3067,6 +3529,16 @@ export default function ImportedCottonManagement({
         />
       )}
 
+      {showColumnUpdaterModal && (
+        <ImportedCottonColumnUpdaterModal
+          records={records}
+          fields={IMPORTED_COTTON_FIELDS.filter((field) => field.name !== "invoice_no" && !field.readOnly)}
+          recordsLoading={loading}
+          onClose={() => setShowColumnUpdaterModal(false)}
+          onUploadSuccess={() => void loadRecords()}
+        />
+      )}
+
       {showLotPlanningModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section
@@ -3079,41 +3551,193 @@ export default function ImportedCottonManagement({
               <h3 id="lot-planning-modal-title" className="text-xl font-bold text-red-700">
                 Supplier HVI Lot Planning
               </h3>
-              <button
-                type="button"
-                onClick={() => setShowLotPlanningModal(false)}
-                disabled={lotPlanningSaving}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Upload Supplier HVI Lot Planning Excel"
+                  title="Upload planning from Excel"
+                  onClick={() => {
+                    setLotPlanningUploadError("");
+                    setLotPlanningUploadMessage("");
+                    setShowLotPlanningUpload(true);
+                  }}
+                  disabled={lotPlanningSaving || lotPlanningLoading || lotPlanningUploadSaving || isLotPlanningEditing}
+                  className="inline-flex items-center justify-center rounded-lg border border-gray-300 p-2 text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <svg
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M12 16V4" />
+                    <path d="m7 9 5-5 5 5" />
+                    <path d="M20 16.5v2A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5v-2" />
+                  </svg>
+                </button>
+                {lotPlanningResults.length > 0 && (isLotPlanningEditing ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void saveAllLotPlanning()}
+                      disabled={lotPlanningSaving || lotPlanningLoading}
+                      className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {lotPlanningSaving ? "Saving..." : "Save All"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelLotPlanningEdit}
+                      disabled={lotPlanningSaving}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="Edit all lot planning rows"
+                    title="Edit all rows"
+                    onClick={() => {
+                      setIsLotPlanningEditing(true);
+                      setLotPlanningError("");
+                    }}
+                    disabled={lotPlanningSaving || lotPlanningLoading}
+                    className="inline-flex items-center justify-center rounded-lg border border-gray-300 p-2 text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M12 20h9" />
+                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                    </svg>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLotPlanningModal(false);
+                    setShowLotPlanningUpload(false);
+                  }}
+                  disabled={lotPlanningSaving || lotPlanningUploadSaving}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                >
+                  Close
+                </button>
+              </div>
             </div>
 
-            <div className="mb-5 flex flex-wrap items-end gap-3">
-              <label className="min-w-64 flex-1 space-y-1 text-sm font-medium text-gray-700">
+            <div className="mb-5 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6">
+              <label className="space-y-1 text-sm font-medium text-gray-700">
+                <span>Variety</span>
+                <select
+                  value={lotPlanningVarietyFilter}
+                  disabled={lotPlanningLoading || lotPlanningSaving}
+                  onChange={(event) => {
+                    clearLotPlanningResults();
+                    setLotPlanningVarietyFilter(event.target.value);
+                    setLotPlanningContractFilters([]);
+                    setLotPlanningSchemeFilters([]);
+                  }}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+                >
+                  <option value="">All varieties</option>
+                  {lotPlanningVarietyOptions.map((variety) => (
+                    <option key={variety} value={variety}>{variety}</option>
+                  ))}
+                </select>
+              </label>
+              <ColumnMultiValueApplyFilter
+                label="Contract"
+                options={lotPlanningContractOptions.map((contractNo) => ({
+                  value: contractNo,
+                  label: contractNo,
+                }))}
+                selectedValues={lotPlanningContractFilters}
+                includeAllOption
+                disabled={lotPlanningLoading || lotPlanningSaving}
+                onApply={(values) => {
+                  clearLotPlanningResults();
+                  setLotPlanningContractFilters(values);
+                  setLotPlanningSchemeFilters([]);
+                }}
+              />
+              <ColumnMultiValueApplyFilter
+                label="Scheme"
+                options={lotPlanningSchemeOptions.map((scheme) => ({
+                  value: scheme,
+                  label: scheme,
+                }))}
+                selectedValues={lotPlanningSchemeFilters}
+                includeAllOption
+                disabled={lotPlanningLoading || lotPlanningSaving}
+                onApply={(values) => {
+                  clearLotPlanningResults();
+                  setLotPlanningSchemeFilters(values);
+                }}
+              />
+              <label className="space-y-1 text-sm font-medium text-gray-700">
                 <span>Invoice No.</span>
                 <input
                   type="text"
                   list="lot-planning-invoice-suggestions"
                   value={lotPlanningInvoice}
+                  disabled={lotPlanningLoading || lotPlanningSaving}
                   onChange={(event) => {
                     setLotPlanningInvoice(event.target.value);
                     setLotPlanningResults([]);
+                    setLotPlanningDraft({});
                     setLotPlanningError("");
-                    setEditingLotPlanningNo(null);
+                    setLotPlanningMessage("");
+                    setIsLotPlanningEditing(false);
+                    setLotPlanningCopySource("");
+                    setSelectedLotPlanningLots([]);
                   }}
-                  placeholder="Enter an invoice number"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Search or select invoice"
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
                 />
                 <datalist id="lot-planning-invoice-suggestions">
-                  {lotPlanningInvoiceOptions.map((invoiceNo) => <option key={invoiceNo} value={invoiceNo} />)}
+                  {lotPlanningInvoiceOptions.map((invoiceNo) => (
+                    <option key={invoiceNo} value={invoiceNo} />
+                  ))}
                 </datalist>
+              </label>
+              <label className="space-y-1 text-sm font-medium text-gray-700">
+                <span>Balance</span>
+                <select
+                  value={lotPlanningBalanceFilter}
+                  disabled={lotPlanningLoading || lotPlanningSaving}
+                  onChange={(event) => {
+                    const filter = event.target.value;
+                    setLotPlanningBalanceFilter(
+                      filter === "zero" || filter === "remaining" ? filter : "all"
+                    );
+                    setSelectedLotPlanningLots([]);
+                  }}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+                >
+                  <option value="all">All balances</option>
+                  <option value="zero">Zero balance</option>
+                  <option value="remaining">Remaining balance</option>
+                </select>
               </label>
               <button
                 type="button"
                 onClick={() => void loadLotPlanningResults()}
-                disabled={lotPlanningLoading || !lotPlanningInvoice.trim()}
-                className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={lotPlanningLoading || lotPlanningSaving || !lotPlanningInvoice.trim()}
+                className="h-10 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {lotPlanningLoading ? "Loading..." : "Load Lots"}
               </button>
@@ -3124,120 +3748,181 @@ export default function ImportedCottonManagement({
                 {lotPlanningError}
               </p>
             )}
+            {lotPlanningMessage && (
+              <p role="status" className="mb-4 rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+                {lotPlanningMessage}
+              </p>
+            )}
+
+            {isLotPlanningEditing && filteredLotPlanningResults.length > 0 && (
+              <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                <label className="min-w-56 flex-1 space-y-1 text-sm font-medium text-gray-700">
+                  <span>Copy Issue to Unit and Product from</span>
+                  <select
+                    value={lotPlanningCopySource}
+                    onChange={(event) => setLotPlanningCopySource(event.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+                  >
+                    {filteredLotPlanningResults.map((row) => (
+                      <option key={row.lot_no} value={row.lot_no}>{row.lot_no}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={copyLotPlanningValuesToSelected}
+                  disabled={lotPlanningSaving || selectedLotPlanningLots.length === 0}
+                  className="rounded-lg border border-blue-700 bg-white px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Paste to selected ({selectedLotPlanningLots.length})
+                </button>
+                <span className="text-xs text-gray-600">
+                  Select target lots in the table; only Issue to Unit and Product are copied.
+                </span>
+              </div>
+            )}
 
             <div className="overflow-x-auto rounded-lg border border-gray-200">
-              <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
+              <table className="min-w-full divide-y divide-gray-200 text-center text-sm">
                 <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+                  {filteredLotPlanningResults.length > 0 && (
+                    <tr
+                      className="border-b border-sky-200 bg-sky-50 text-center text-sm font-bold normal-case tracking-normal text-sky-950"
+                    >
+                      {isLotPlanningEditing && <th className="px-3 py-3" />}
+                      <th scope="row" className="whitespace-nowrap px-3 py-3">Overall</th>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {formatSupplierHviValue("no of bales", lotPlanningOverall.noOfBales)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {formatSupplierHviValue("planned_stock", lotPlanningOverall.plannedStock)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {formatSupplierHviValue("balance", lotPlanningOverall.balance)}
+                      </td>
+                      <td className="px-3 py-3" />
+                      <td className="px-3 py-3" />
+                    </tr>
+                  )}
                   <tr>
-                    {["Lot No.", "No. of Bales", "Planned Stock", "Issue to Unit", "Product", "Actions"].map((label) => (
+                    {isLotPlanningEditing && (
+                      <th className="whitespace-nowrap px-3 py-3 font-semibold">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all lot planning rows"
+                          checked={filteredLotPlanningResults.length > 0 &&
+                            filteredLotPlanningResults.every((row) => selectedLotPlanningLots.includes(row.lot_no))}
+                          onChange={(event) => setSelectedLotPlanningLots(event.target.checked
+                            ? filteredLotPlanningResults.map((row) => row.lot_no)
+                            : [])}
+                          className="rounded border-gray-300 text-red-700 focus:ring-red-600"
+                        />
+                      </th>
+                    )}
+                    {["Lot No.", "No. of Bales", "Planned Stock", "Balance", "Issue to Unit", "Product"].map((label) => (
                       <th key={label} className="whitespace-nowrap px-3 py-3 font-semibold">{label}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {lotPlanningLoading ? (
-                    <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-500">Loading invoice lots...</td></tr>
+                    <tr><td colSpan={isLotPlanningEditing ? 7 : 6} className="px-4 py-8 text-center text-gray-500">Loading invoice lots...</td></tr>
                   ) : !lotPlanningInvoice.trim() || lotPlanningResults.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                      <td colSpan={isLotPlanningEditing ? 7 : 6} className="px-4 py-8 text-center text-gray-500">
                         {lotPlanningInvoice.trim()
-                          ? "Load an invoice to view its lots, or no supplier HVI lots were found."
-                          : "Enter an invoice number and load its lots."}
+                          ? "No supplier HVI lots were found for this invoice."
+                          : "Select variety, contract, scheme, and invoice to view its lots."}
                       </td>
                     </tr>
-                  ) : lotPlanningResults.map((row) => {
-                    const isEditing = editingLotPlanningNo === row.lot_no;
+                  ) : filteredLotPlanningResults.length === 0 && lotPlanningResults.length > 0 ? (
+                    <tr>
+                      <td colSpan={isLotPlanningEditing ? 7 : 6} className="px-4 py-8 text-center text-gray-500">
+                        No lots match the selected balance filter.
+                      </td>
+                    </tr>
+                  ) : filteredLotPlanningResults.map((row) => {
+                    const draft = lotPlanningDraft[row.lot_no] ?? {
+                      plannedStock: row.planned_stock === null || row.planned_stock === undefined
+                        ? ""
+                        : String(row.planned_stock),
+                      issueToUnit: String(row.issue_to_unit ?? ""),
+                      product: String(row.product ?? ""),
+                    };
+                    const balance = getLotPlanningBalance(row, draft);
                     return (
                       <tr key={row.lot_no} className="text-gray-700">
+                        {isLotPlanningEditing && (
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select lot ${row.lot_no} as a copy target`}
+                              checked={selectedLotPlanningLots.includes(row.lot_no)}
+                              onChange={(event) => setSelectedLotPlanningLots((current) => event.target.checked
+                                ? [...current, row.lot_no]
+                                : current.filter((lotNo) => lotNo !== row.lot_no))}
+                              className="rounded border-gray-300 text-red-700 focus:ring-red-600"
+                            />
+                          </td>
+                        )}
                         <td className="whitespace-nowrap px-3 py-3">{row.lot_no}</td>
                         <td className="whitespace-nowrap px-3 py-3">{formatSupplierHviValue("no of bales", row["no of bales"])}</td>
                         <td className="min-w-36 px-3 py-3">
-                          {isEditing ? (
+                          {isLotPlanningEditing ? (
                             <input
                               type="number"
                               min="0"
                               step="any"
                               required
                               aria-label={`Planned Stock for lot ${row.lot_no}`}
-                              value={lotPlanningDraft.plannedStock}
-                              onChange={(event) => setLotPlanningDraft((draft) => ({
-                                ...draft,
-                                plannedStock: event.target.value,
+                              value={draft.plannedStock}
+                              onChange={(event) => setLotPlanningDraft((current) => ({
+                                ...current,
+                                [row.lot_no]: {
+                                  ...draft,
+                                  plannedStock: event.target.value,
+                                },
                               }))}
-                              className="w-full rounded border border-gray-300 px-2 py-1.5"
+                              className="w-full rounded border border-gray-300 px-2 py-1.5 text-center"
                             />
                           ) : formatSupplierHviValue("planned_stock", row.planned_stock)}
                         </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          {formatSupplierHviValue("balance", balance)}
+                        </td>
                         <td className="min-w-44 px-3 py-3">
-                          {isEditing ? (
+                          {isLotPlanningEditing ? (
                             <input
                               type="text"
                               aria-label={`Issue to Unit for lot ${row.lot_no}`}
-                              value={lotPlanningDraft.issueToUnit}
-                              onChange={(event) => setLotPlanningDraft((draft) => ({
-                                ...draft,
-                                issueToUnit: event.target.value,
+                              value={draft.issueToUnit}
+                              onChange={(event) => setLotPlanningDraft((current) => ({
+                                ...current,
+                                [row.lot_no]: {
+                                  ...draft,
+                                  issueToUnit: event.target.value,
+                                },
                               }))}
-                              className="w-full rounded border border-gray-300 px-2 py-1.5"
+                              className="w-full rounded border border-gray-300 px-2 py-1.5 text-center"
                             />
                           ) : formatSupplierHviValue("issue_to_unit", row.issue_to_unit)}
                         </td>
                         <td className="min-w-44 px-3 py-3">
-                          {isEditing ? (
+                          {isLotPlanningEditing ? (
                             <input
                               type="text"
                               aria-label={`Product for lot ${row.lot_no}`}
-                              value={lotPlanningDraft.product}
-                              onChange={(event) => setLotPlanningDraft((draft) => ({
-                                ...draft,
-                                product: event.target.value,
+                              value={draft.product}
+                              onChange={(event) => setLotPlanningDraft((current) => ({
+                                ...current,
+                                [row.lot_no]: {
+                                  ...draft,
+                                  product: event.target.value,
+                                },
                               }))}
-                              className="w-full rounded border border-gray-300 px-2 py-1.5"
+                              className="w-full rounded border border-gray-300 px-2 py-1.5 text-center"
                             />
                           ) : formatSupplierHviValue("product", row.product)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">
-                          {isEditing ? (
-                            <div className="flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => void saveLotPlanning(row.lot_no)}
-                                disabled={lotPlanningSaving}
-                                className="font-semibold text-green-700 hover:text-green-900 disabled:text-gray-400"
-                              >
-                                {lotPlanningSaving ? "Saving..." : "Save"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingLotPlanningNo(null);
-                                  setLotPlanningError("");
-                                }}
-                                disabled={lotPlanningSaving}
-                                className="font-medium text-gray-600 hover:text-gray-800 disabled:text-gray-400"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingLotPlanningNo(row.lot_no);
-                                setLotPlanningDraft({
-                                  plannedStock: row.planned_stock === null || row.planned_stock === undefined
-                                    ? ""
-                                    : String(row.planned_stock),
-                                  issueToUnit: String(row.issue_to_unit ?? ""),
-                                  product: String(row.product ?? ""),
-                                });
-                                setLotPlanningError("");
-                              }}
-                              className="font-medium text-blue-700 hover:text-blue-900"
-                            >
-                              Edit
-                            </button>
-                          )}
                         </td>
                       </tr>
                     );
@@ -3245,6 +3930,69 @@ export default function ImportedCottonManagement({
                 </tbody>
               </table>
             </div>
+          </section>
+        </div>
+      )}
+
+      {showLotPlanningUpload && showLotPlanningModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lot-planning-upload-title"
+            className="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl"
+          >
+            <div className="mb-5 flex items-center justify-between gap-4">
+              <h3 id="lot-planning-upload-title" className="text-lg font-bold text-red-700">
+                Upload Supplier HVI Lot Planning
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowLotPlanningUpload(false)}
+                disabled={lotPlanningUploadSaving}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+              >
+                Close
+              </button>
+            </div>
+            <p className="mb-4 text-sm text-gray-600">
+              Planned Stock will be added to its existing value. Nonblank Issue to Unit and Product values will be appended with “&amp;”.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={downloadLotPlanningUploadTemplate}
+                disabled={lotPlanningUploadSaving}
+                className="rounded-lg border border-green-700 bg-white px-4 py-2 text-sm font-semibold text-green-800 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Download Template
+              </button>
+              <label className="flex-1 space-y-1 text-sm font-medium text-gray-700">
+                <span className="sr-only">Upload lot planning Excel file</span>
+                <input
+                  ref={lotPlanningUploadInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  aria-label="Upload lot planning Excel file"
+                  disabled={lotPlanningUploadSaving}
+                  onChange={(event) => void handleLotPlanningExcelUpload(event)}
+                  className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-red-700 file:px-4 file:py-2 file:font-semibold file:text-white hover:file:bg-red-800 disabled:opacity-50"
+                />
+              </label>
+            </div>
+            {lotPlanningUploadSaving && (
+              <p role="status" className="mt-4 text-sm text-gray-600">Uploading lot planning data...</p>
+            )}
+            {lotPlanningUploadError && (
+              <p role="alert" className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {lotPlanningUploadError}
+              </p>
+            )}
+            {lotPlanningUploadMessage && (
+              <p role="status" className="mt-4 rounded border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+                {lotPlanningUploadMessage}
+              </p>
+            )}
           </section>
         </div>
       )}
@@ -3311,7 +4059,7 @@ export default function ImportedCottonManagement({
                           />
                           {field.label}
                         </label>
-                      ) : field.name === "variety" || field.name === "supplier" || field.name === "scheme" ? (
+                      ) : field.name === "variety" || field.name === "supplier" || field.name === "scheme" || field.name === "grade" ? (
                         <ImportedCottonExistingValueField
                           key={field.name}
                           field={field}

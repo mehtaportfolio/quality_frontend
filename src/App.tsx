@@ -5,6 +5,7 @@ import Dispatch from "./pages/dispatch/Dispatch";
 import DispatchResults from "./pages/dispatch-results/DispatchResults";
 import Cotton from "./pages/cotton/Cotton";
 import CottonMixing from "./pages/cotton/CottonMixing";
+import CottonCostCalculation from "./pages/cotton/CottonCostCalculation";
 import CottonPlanning from "./pages/cotton/CottonPlanning";
 import CottonDistribution from "./pages/cotton/CottonDistribution";
 import IndianCottonManagement from "./pages/cotton/IndianCottonManagement";
@@ -258,12 +259,16 @@ function App() {
               onOpenMixing={() => setActiveTab("cotton-mixing")}
               onOpenPlanning={() => setActiveTab("cotton-planning")}
               onOpenDistribution={() => setActiveTab("cotton-distribution")}
+              onOpenCottonCostCalculation={() => setActiveTab("cotton-cost-calculation")}
               onOpenIndianCottonManagement={() => setActiveTab("indian-cotton-management")}
               onOpenImportedCottonManagement={() => setActiveTab("imported-cotton-management")}
             />
           )}
           {activeTab === "cotton-mixing" && canAccessPage(user, "cotton-mixing") && (
             <CottonMixing user={user} onBack={() => setActiveTab(defaultTab)} />
+          )}
+          {activeTab === "cotton-cost-calculation" && canAccessPage(user, "cotton-cost-calculation") && (
+            <CottonCostCalculation user={user} onBack={() => setActiveTab("cotton")} />
           )}
           {activeTab === "cotton-planning" && canAccessPage(user, "cotton-planning") && (
             <CottonPlanning user={user} onBack={() => setActiveTab(defaultTab)} />

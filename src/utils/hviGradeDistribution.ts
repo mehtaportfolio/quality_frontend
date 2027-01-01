@@ -41,6 +41,11 @@ function normalizeHeader(value: unknown): string {
   return String(value ?? "").trim().toUpperCase().replace(/[^A-Z0-9+]/g, "");
 }
 
+export function findHviInvoiceColumn(headers: string[]): number {
+  const invoiceHeaders = ["INVOICENO", "INVOICE", "INVOICENUMBER"];
+  return headers.findIndex((header) => invoiceHeaders.includes(normalizeHeader(header)));
+}
+
 function parseGradeMatcher(limit: string | null): GradeMatcher | null {
   if (typeof limit !== "string") return null;
   const normalized = limit.trim();
@@ -104,7 +109,7 @@ export function calculateHviGradeDistribution(
 ): HviGradeDistributionSummary {
   const findColumn = (aliases: string[]) =>
     headers.findIndex((header) => aliases.includes(normalizeHeader(header)));
-  const invoiceColumn = findColumn(["INVOICENO", "INVOICE", "INVOICENUMBER"]);
+  const invoiceColumn = findHviInvoiceColumn(headers);
   const micColumn = findColumn(["MIC", "MICRON"]);
   const plusBColumn = findColumn(["+B", "PLUSB"]);
   const summary: HviGradeDistributionSummary = {

@@ -5,6 +5,7 @@ export default function Cotton({
   onOpenMixing,
   onOpenPlanning, 
   onOpenDistribution,
+  onOpenCottonCostCalculation,
   onOpenIndianCottonManagement,
   onOpenImportedCottonManagement
 }: { 
@@ -12,6 +13,7 @@ export default function Cotton({
   onOpenMixing: () => void;
   onOpenPlanning: () => void;
   onOpenDistribution: () => void;
+  onOpenCottonCostCalculation: () => void;
   onOpenIndianCottonManagement: () => void;
   onOpenImportedCottonManagement: () => void;
 }) {
@@ -19,6 +21,7 @@ export default function Cotton({
     { page: "cotton-mixing", label: "Cotton Mixing", description: "Analyze and manage cotton mixing details", action: onOpenMixing },
     { page: "cotton-planning", label: "Cotton Planning", description: "Plan cotton requirements and usage", action: onOpenPlanning },
     { page: "cotton-distribution", label: "Cotton Distribution", description: "Track cotton distribution across units", action: onOpenDistribution },
+    { page: "cotton-cost-calculation", label: "Cotton Cost Calculation", description: "Calculate the average cotton mixing cost per kg of yarn", action: onOpenCottonCostCalculation },
     { page: "indian-cotton-management", label: "Indian Cotton Management", description: "Manage Indian cotton records and details", action: onOpenIndianCottonManagement },
     { page: "imported-cotton-management", label: "Imported Cotton Management", description: "Manage imported cotton records and stock", action: onOpenImportedCottonManagement },
   ] as const;
